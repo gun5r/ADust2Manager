@@ -138,11 +138,12 @@ class DatingAudioMixin:
         if not events:
             return {"available": False, "cached": False}
         manifest = self._read_manifest(number)
+        outdated = bool(manifest) and self._manifest_outdated(manifest, events)
         langs = sorted({lang for a in (manifest or {}).get("animations", {}).values() for lang in a.get("voice", {})})
         have_sfx = bool(self._bank_path(SFX_BANK))
-        return {"available": True, "cached": manifest is not None, "costume": costume, "voice": langs,
+        return {"available": True, "cached": manifest is not None and not outdated, "outdated": outdated, "costume": costume, "voice": langs,
                 "animations": len((manifest or {}).get("animations", {})),
-                "download_mb": round((0 if have_sfx else 51.0) + (2.0 if any("voice" in e and k.startswith(("mix", "motion")) for k, e in events.items()) else 0), 1)}
+                "download_mb": round((0 if have_sfx and not outdated else 56.0 if outdated else 51.0) + (2.0 if any("voice" in e and k.startswith(("mix", "motion")) for k, e in events.items()) else 0), 1)}
 
     def dating_manifest(self, scene: str) -> Optional[Dict[str, Any]]:
         number = scene_number(scene)
@@ -155,6 +156,62 @@ class DatingAudioMixin:
         path = os.path.join(self._scene_dir(number), "clips", name)
         return path if os.path.isfile(path) else None
 
+    # The shared effect banks are replaced by game updates (visual_novel_sfx changed on 2026-12-02 and held the sounds of the new scene), so a
+    # bank on disk is only used while it is the one the catalog lists: its bundle hash is kept next to it, and (for banks saved before that)
+    # its size is compared with the catalog's.
+    current_banks: Dict[str, str] = {}  # needle -> bundle hash of the effect banks in the newest catalog (see refresh_bank_versions)
+
+    def _hashes_file(self) -> str:
+        return os.path.join(self.audio_dir, "_banks", "_hashes.json")
+
+    def _bank_hashes(self) -> Dict[str, str]:
+        try:
+            with open(self._hashes_file(), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _remember_bank(self, path: str, bundle_hash: str) -> None:
+        hashes = self._bank_hashes()
+        hashes[os.path.basename(path)] = bundle_hash
+        os.makedirs(os.path.dirname(self._hashes_file()), exist_ok=True)
+        with open(self._hashes_file(), "w", encoding="utf-8") as f:
+            json.dump(hashes, f)
+
+    def _bank_is_current(self, path: str, size: int, bundle_hash: str) -> bool:
+        known = self._bank_hashes().get(os.path.basename(path))
+        if known:
+            return known == bundle_hash
+        if os.path.getsize(path) != size:  # saved before hashes were kept: a changed bank has another size
+            return False
+        self._remember_bank(path, bundle_hash)
+        return True
+
+    def refresh_bank_versions(self, quality: str = "HD") -> None:
+        """Note which version of each effect bank the newest catalog lists, so a scene built from an older one is offered again (see dating_audio_status)."""
+        try:
+            version = cdn_downloader.get_cdn_version(quality)
+            catalog, _err = cdn_downloader.download_catalog(self.cache_dir, quality, version, self.catalog_cache, self.catalog_lock, None)
+            if not catalog:
+                return
+            for needle in SFX_BANKS:
+                found = cdn_downloader.find_bundle_by_key(catalog, needle)
+                if found:
+                    self.current_banks[needle] = found[2]
+        except Exception as exc:  # offline: the scenes stay as they are
+            print(f"[DatingAudio] Could not check the sound banks: {exc}")
+
+    def _manifest_outdated(self, manifest: Dict[str, Any], events: Dict[str, Any]) -> bool:
+        """A scene whose sounds were built from a bank that has since been replaced (or, for a manifest that did not record its banks, that
+        lacks a tenth or more of the effects the scene's events have: the bank it read was older than the scene)."""
+        banks = manifest.get("banks")
+        if banks is None:
+            animations = manifest.get("animations", {})
+            wanted = [k for k, e in events.items() if "sfx" in e and k.startswith(("mix", "motion"))]
+            missing = [k for k in wanted if "sfx" not in animations.get(k, {})]
+            return len(missing) >= max(3, 0.1 * len(wanted))  # a handful of events has no sound in the game itself (scenes 6, 10, 12 lack 4, 1 and 2)
+        return any(self.current_banks.get(needle) not in (None, bundle_hash) for needle, bundle_hash in banks.items())
+
     def _bank_path(self, needle: str) -> Optional[str]:
         banks = os.path.join(self.audio_dir, "_banks")
         if os.path.isdir(banks):
@@ -165,21 +222,33 @@ class DatingAudioMixin:
 
     def _fetch_bank(self, needle: str, quality: str, log: Callable[[str], None]) -> str:
         have = self._bank_path(needle)
-        if have:
-            return have
-        version = cdn_downloader.get_cdn_version(quality)
-        catalog, err = cdn_downloader.download_catalog(self.cache_dir, quality, version, self.catalog_cache, self.catalog_lock, None)
+        try:
+            version = cdn_downloader.get_cdn_version(quality)
+            catalog, err = cdn_downloader.download_catalog(self.cache_dir, quality, version, self.catalog_cache, self.catalog_lock, None)
+        except Exception as exc:
+            if have:
+                return have  # offline: what is on disk will do
+            raise RuntimeError(f"Could not load the game catalog: {exc}")
         if not catalog:
+            if have:
+                return have
             raise RuntimeError(f"Could not load the game catalog: {err}")
         found = cdn_downloader.find_bundle_by_key(catalog, needle)
         if not found:
+            if have:
+                return have
             raise RuntimeError(f"The game catalog has no '{needle}' sound bank")
         key, size, bundle_hash = found
+        if have and self._bank_is_current(have, size, bundle_hash):
+            return have
         out = os.path.join(self.audio_dir, "_banks", os.path.basename(key).replace(f"_{bundle_hash}", ""))
-        log(f"Downloading sound bank {os.path.basename(out)} ({size / 1048576:.1f} MB)...")
+        log(f"Downloading sound bank {os.path.basename(out)} ({size / 1048576:.1f} MB)" + (" (the game replaced it)..." if have else "..."))
         ok, error = cdn_downloader.download_catalog_file(version, quality, key, bundle_hash, size, out)
         if not ok:
             raise RuntimeError(f"Download failed: {error}")
+        self._remember_bank(out, bundle_hash)
+        if needle in SFX_BANKS:
+            self.current_banks[needle] = bundle_hash
         return out
 
     @staticmethod
@@ -204,6 +273,7 @@ class DatingAudioMixin:
         scene_dir = self._scene_dir(number)
         os.makedirs(os.path.join(scene_dir, "clips"), exist_ok=True)
         animations: Dict[str, Dict[str, Any]] = {}
+        banks: Dict[str, str] = {}  # the effect banks read and their versions: the scene is offered again when one is replaced
         # (bank to read, kind, how to pick the event guids of an animation entry)
         jobs = [(bank, "sfx", lambda e: {"": e["sfx"]} if "sfx" in e else {}) for bank in SFX_BANKS]
         if any("voice" in e and k.startswith(("mix", "motion")) for k, e in events.items()):
@@ -211,7 +281,10 @@ class DatingAudioMixin:
         for n, (needle, kind, pick) in enumerate(jobs):
             if kind == "sfx" and n and not any("sfx" in e and "sfx" not in animations.get(k, {}) for k, e in events.items()):
                 continue  # every effect was found in an earlier bank
-            blob = self._bank_bytes(self._fetch_bank(needle, quality, log))
+            bank_path = self._fetch_bank(needle, quality, log)
+            if kind == "sfx":
+                banks[needle] = self._bank_hashes().get(os.path.basename(bank_path), "")
+            blob = self._bank_bytes(bank_path)
             samples, data_at, codec = fadpcm.parse_fsb5(blob)
             if codec != fadpcm.CODEC_FADPCM:
                 raise RuntimeError(f"Unsupported audio codec {codec} in {needle}")
@@ -242,7 +315,7 @@ class DatingAudioMixin:
                     else:
                         slot.setdefault("voice", {})[lang] = plan
             log(f"Decoded {len(written)} {kind} clips.")
-        manifest = {"version": MANIFEST_VERSION, "scene": f"illust_dating{number}", "costume": costume, "animations": animations, "downloaded_at": time.time()}
+        manifest = {"version": MANIFEST_VERSION, "scene": f"illust_dating{number}", "costume": costume, "animations": animations, "banks": {n: h for n, h in banks.items() if h}, "downloaded_at": time.time()}
         with open(os.path.join(scene_dir, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, separators=(",", ":"))
         return self.dating_audio_status(scene)

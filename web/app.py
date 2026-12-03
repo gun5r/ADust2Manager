@@ -109,6 +109,8 @@ def _warm_up_index():
             t.log("Preparing the game's asset index (the first time this downloads the game catalog, about 70 MB)...")
             if manager.get_or_load_index(configured_quality(), t.log):
                 t.log("The game's asset index is ready.", "success")
+                state.refresh_scene_guesses()
+                manager.refresh_bank_versions(configured_quality())
         except Exception as e:
             t.log(f"Could not prepare the game's asset index now: {e}", "warning")
             t.fail(str(e))

@@ -4,7 +4,7 @@ from paths import helper_command
 import threading
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from web.state import character_manager, configured_quality, emit_log, load_config, manager, track
+from web.state import character_manager, configured_quality, emit_log, load_config, manager, refresh_scene_guesses, track
 from web.routers.portraits import portraits
 import dating_audio
 import dating_data
@@ -50,6 +50,7 @@ def _run_update(get_strings, device: str = ""):
             try:
                 summary = dating_data.update_dating_data(get_strings, lambda: _dating_bundles(t.log, device), t.log)
                 dating_audio.reload_data()
+                refresh_scene_guesses()
                 t.log(f"Dating data updated: {summary['scenes']} scenes, {summary['spots']} spots.", "success")
                 return summary
             except Exception as exc:
@@ -192,6 +193,7 @@ def update_characters():
             t.log(str(exc), "error")
             raise HTTPException(status_code=502, detail=str(exc))
         dating_audio.set_scene_links(character_manager.characters)
+        refresh_scene_guesses()
         open(CHARACTERS_STAMP, "w").close()
         os.utime(CHARACTERS_STAMP)
         t.log(f"Characters updated: {result['added']} added, {result['updated']} updated ({result['total']} total).", "success")
@@ -211,26 +213,53 @@ def update_characters():
 _scene_lock = threading.Lock()
 
 
-def _scene_title(number: int):
-    """(character, costume name) of a scene from the website's links, else (None, None)."""
+def _scene_title(number: int, guessed_costume: str = ""):
+    """(character, costume name) of a scene from the website's links, else (None, None). A scene the website has no link for yet can come with the
+    costume the catalog points to: its character is the one whose other costumes share the id's first four digits (right for every known scene)."""
     for c in character_manager.characters:
         costume = (c.get("dating") or {}).get(f"illust_dating{number}")
         if costume:
             return c["name"], (c.get("costumes") or {}).get(costume) or costume
+    c = character_manager.character_of_costume(guessed_costume)
+    if c:
+        return c["name"], (c.get("costumes") or {}).get(guessed_costume) or f"costume {guessed_costume}"
     return None, None
+
+
+def _known_scene_numbers() -> set:
+    numbers = set(_scenes()["scene_numbers"]) | {dating_audio.scene_number(k) for k in (dating_audio.dating_rules_all() or {})}
+    for c in character_manager.characters:
+        numbers |= {dating_audio.scene_number(k) for k in (c.get("dating") or {})}
+    return {n for n in numbers if n}
+
+
+def _scene_rows(numbers, new=(), guessed=None) -> list:
+    rows = []
+    for n in sorted(numbers):
+        character, costume = _scene_title(n, (guessed or {}).get(n, ""))
+        rows.append({"scene": f"illust_dating{n}", "number": n, "character": character, "costume": costume, "new": n in new})
+    return rows
 
 
 @router.get("/api/tools/dating-scenes")
 def dating_scenes():
     """Every dating scene of the game (touch rules, or a link on the website) with its character and costume."""
-    numbers = set(_scenes()["scene_numbers"]) | {dating_audio.scene_number(k) for k in (dating_audio.dating_rules_all() or {})}
-    for c in character_manager.characters:
-        numbers |= {dating_audio.scene_number(k) for k in (c.get("dating") or {})}
-    out = []
-    for n in sorted(x for x in numbers if x):
-        character, costume = _scene_title(n)
-        out.append({"scene": f"illust_dating{n}", "number": n, "character": character, "costume": costume})
-    return {"scenes": out}
+    return {"scenes": _scene_rows(_known_scene_numbers())}
+
+
+@router.get("/api/tools/dating-scenes/check")
+def check_dating_scenes():
+    """The scenes the game's catalog holds right now, with the ones this computer's dating data does not know yet marked `new`. The catalog is the
+    game's own list, so a scene shows up here as soon as the game's servers have it (before any phone has the update)."""
+    index = manager.get_or_load_index(configured_quality(), None)
+    if not index:
+        raise HTTPException(status_code=502, detail="Could not read the game's catalog. Check the internet connection and try again.")
+    in_game = set(dating_data.scenes_in_index(index))
+    if not in_game:
+        raise HTTPException(status_code=502, detail="The game's catalog lists no dating scenes; its layout may have changed.")
+    known = {dating_audio.scene_number(k) for k in (dating_audio.dating_rules_all() or {})}
+    new = in_game - known
+    return {"version": index.get("version"), "scenes": _scene_rows(in_game | _known_scene_numbers(), new, refresh_scene_guesses()), "new": sorted(new)}
 
 
 class SceneRequest(BaseModel):
@@ -268,7 +297,7 @@ def _export_scene(t, number: int, root: str):
     import subprocess
     log = t.log
     paths = _bundles_with(rf"^skeletondata/illust_dating{number}(_\d+)?/", log)
-    character, costume = _scene_title(number)
+    character, costume = _scene_title(number, character_manager.scene_guesses.get(number, ""))
     title = f"{character} - {costume} (Dating) [Original]" if character else f"Dating scene {number} [Original]"
     proc = subprocess.run([*helper_command("dating_scene_export"), str(number), root, title, *paths],
                           capture_output=True, text=True, timeout=1800, env={**os.environ, "BD2_UNITY_VERSION": UNITY_VERSION})

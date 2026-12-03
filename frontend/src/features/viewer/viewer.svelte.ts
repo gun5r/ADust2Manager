@@ -94,9 +94,18 @@ export class ViewerState {
   })
   /** The touch menu is open (false: only a small "Menu" button stays). */
   menuOpen = $state(true)
-  /** A scene split over one skeleton per phase (see skeletonParts): the phase buttons switch the skeleton. */
-  parts = $derived(skeletonParts(this.mod?.files ?? []))
-  phases = $derived(this.parts.size ? [...this.parts.keys()].sort((a, b) => a - b) : phasesOf(this.spots))
+  /** The phases each skeleton of a split scene really holds (read from its touch bones as it loads; the file names only suggest them). */
+  private partPhases = $state(new Map<string, number[]>())
+  /** A scene split over skeletons (see skeletonParts): phase -> the skeleton that holds it; the phase buttons switch the skeleton. */
+  parts = $derived.by(() => {
+    const named = skeletonParts(this.mod?.files ?? [])
+    if (!named.size) return named
+    const parts = new Map<number, string>()
+    for (const [phase, file] of named) if (!this.partPhases.has(file)) parts.set(phase, file)
+    for (const [file, phases] of this.partPhases) for (const phase of phases) if (!parts.has(phase)) parts.set(phase, file)
+    return parts
+  })
+  phases = $derived(this.parts.size ? [...new Set([...this.parts.keys(), ...(this.rules?.groups.map((g) => g.group) ?? [])])].sort((a, b) => a - b) : phasesOf(this.spots))
   /** Sounds of the dating scene on screen: status of the downloaded clips, and whether to play them. */
   audio = $state<DatingAudio | null>(null)
   audioBusy = $state(false)
@@ -120,6 +129,8 @@ export class ViewerState {
   constructor() {
     this.controller = new SpineController({
       ready: (clips) => this.onReady(clips),
+      partPhases: (file, phases) => (this.partPhases = new Map(this.partPhases).set(file, phases)),
+      scenePhases: () => this.phases,
       error: (message) => ((this.status = 'error'), (this.message = message)),
       reaction: (animation, spot) => this.playReaction(animation, `${spot.phase}_${spot.id}`),
       released: (spot) => this.endHeld(`${spot.phase}_${spot.id}`),
@@ -191,6 +202,7 @@ export class ViewerState {
     this.mod = mod
     this.expanded = mod.character
     this.skeleton = undefined
+    this.partPhases = new Map()
     this.hidden = new Set()
     this.controller.hidden.clear()
     this.layerQuery = ''
@@ -276,6 +288,7 @@ export class ViewerState {
     this.variant = variant
     this.mod = variantAsMod(variant, this.pack.character) as unknown as IndexMod
     this.skeleton = undefined
+    this.partPhases = new Map()
     this.hidden = new Set()
     this.controller.hidden.clear()
     this.layerQuery = ''
@@ -344,6 +357,7 @@ export class ViewerState {
     this.follow = followForScene(this.mod.category === 'dating', this.followChoice) // the first frame is still centred by the controller
     this.controller.follow = this.follow
     this.syncFit()
+    void this.loadScene() // the rules go out while the skeleton loads: the phases of a scene split over skeletons are known when its first frame shows
     this.controller.load(this.stage, this.mod, { skeleton: this.skeleton, premultipliedAlpha: this.premultipliedAlpha })
   }
 
@@ -354,6 +368,7 @@ export class ViewerState {
     void this.loadScene()
     this.syncSpots()
     this.controller.sim.interact = this.interact && this.spots.length > 0
+    this.preloadParts()
     if (this.controller.sim.interact) {
       if (!this.phases.includes(this.phase)) this.phase = this.phases[0]
       if (this.enterPart(this.phase)) return
@@ -368,7 +383,7 @@ export class ViewerState {
 
   private get sceneKey(): string | null {
     const key = this.mod?.asset_key
-    return this.spots.length && key && /^illust_dating\d+/i.test(key) ? key.toLowerCase() : null
+    return key && /^illust_dating\d+/i.test(key) ? key.toLowerCase() : null
   }
 
   /** Ask the server for the game's touch rules and the sounds of this scene (only for dating scenes with touch spots). */
@@ -388,6 +403,7 @@ export class ViewerState {
     if (rules) {
       const full = withOverrides(scene, rules)
       this.controller.sim.setRules(full)
+      this.controller.remeasureParked()
       this.rules = full
       this.spots = this.controller.sim.hotspots
     }
@@ -461,12 +477,22 @@ export class ViewerState {
     if (!this.enterPart(phase)) this.controller.sim.setPhase(phase)
   }
 
-  /** In a scene split over skeletons: load the one that holds `phase` (true when that means loading another). */
+  /** In a scene split over skeletons: show the one that holds `phase` (true when that means changing skeleton). It is already loaded when the scene was open for a moment; else it loads now. */
   private enterPart(phase: number): boolean {
     const file = this.parts.get(phase)
     if (!file || file === (this.skeleton ?? this.skeletonFiles[0])) return false
-    this.setSkeleton(file)
+    if (this.controller.swapTo(file)) this.skeleton = file // the swap is done as soon as the running frame ends, and ends in onReady like a load
+    else this.setSkeleton(file)
     return true
+  }
+
+  /** In a scene split over skeletons: load the others in the background, so a phase in them opens as smoothly as a phase of the same skeleton. */
+  private preloadParts() {
+    if (!this.mod || !this.parts.size) return
+    const current = this.skeleton ?? this.skeletonFiles[0]
+    const phasesOf = new Map<string, number[]>()
+    for (const [phase, file] of [...this.parts].sort((a, b) => a[0] - b[0])) if (file !== current) phasesOf.set(file, [...(phasesOf.get(file) ?? []), phase])
+    for (const [file, phases] of phasesOf) this.controller.preloadPart(this.mod, { skeleton: file, premultipliedAlpha: this.premultipliedAlpha }, phases)
   }
 
   private syncSpots() {

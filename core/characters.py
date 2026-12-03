@@ -8,11 +8,14 @@ except ImportError:
     from character_parser import format_image_url, fetch_and_parse_characters
 
 class CharacterManager:
+    scene_guesses: Dict[int, str] = {}  # replaced, never mutated (set_scene_guesses)
+
     def __init__(self, base_dir: str, db=None):
         self.base_dir = base_dir
         self.db = db
         self.chars_file = os.path.join(base_dir, "characters.json")
         self.characters = self.load_characters()
+        self.scene_guesses = self._load_guesses()
 
     def load_characters(self) -> List[Dict[str, Any]]:
         if self.db is not None or os.path.exists(self.chars_file):
@@ -31,6 +34,28 @@ class CharacterManager:
 
         return []  # nothing is built in: Tools > Update Characters (or Initial Setup) builds the list from the website
 
+    GUESSES = "scene_guesses"
+
+    def _load_guesses(self) -> Dict[int, str]:
+        try:
+            return {int(k): v for k, v in json.loads((self.db.get_meta(self.GUESSES) if self.db is not None else "") or "{}").items()}
+        except (ValueError, TypeError, AttributeError):
+            return {}
+
+    def set_scene_guesses(self, guesses: Dict[int, str]) -> None:
+        """Scene number -> costume id of the scenes the game has: the dating tables' matches, the website's links and, for a scene nobody has linked
+        yet, the costume the game's catalog points to (see dating_data.guess_new_scene_costumes). Kept so the library places a scene's mods with their
+        character from the first scan on, even when the website does not know the scene."""
+        self.scene_guesses = dict(guesses)
+        if self.db is not None:
+            self.db.set_meta(self.GUESSES, json.dumps({str(k): v for k, v in guesses.items()}))
+
+    def character_of_costume(self, costume_id: str) -> Optional[Dict[str, Any]]:
+        """The character whose other costumes share the id's first four digits (the same for every scene the website links)."""
+        if len(costume_id) != 6 or not costume_id.isdigit():
+            return None
+        return next((c for c in self.characters if any(len(k) == 6 and k.isdigit() and k[:4] == costume_id[:4] for k in (c.get("costumes") or {}))), None)
+
     CLEARED = "characters_cleared"
 
     def cleared(self) -> bool:
@@ -40,6 +65,7 @@ class CharacterManager:
     def clear_characters(self):
         if self.db is not None:
             self.db.set_meta(self.CLEARED, "1")
+        self.set_scene_guesses({})
         self.save_characters([])
 
     def save_characters(self, characters: List[Dict[str, Any]]):
@@ -88,6 +114,8 @@ class CharacterManager:
         except Exception as e:
             raise RuntimeError(f"Could not reach community database: {e}. Existing character database preserved.")
 
+        if not any(c.get("costumes") for c in fresh_chars):  # the page without its table (an age check, a new layout) parses to a stub, not an error
+            raise RuntimeError("The community database did not return its character table (an age check or a layout change?). Existing character database preserved.")
         fresh_map = {c["name"].lower(): c for c in fresh_chars}
 
         added_count = 0
@@ -132,6 +160,9 @@ class CharacterManager:
             linked = next((c["name"] for c in self.characters if asset in (c.get("dating") or {})), None)
             if linked:
                 return linked
+            guessed = asset.startswith("illust_dating") and self.character_of_costume(self.scene_guesses.get(int(asset[len("illust_dating"):]), ""))
+            if guessed:
+                return guessed["name"]
             for char in self.characters:
                 if asset in (a.lower() for a in char.get("aliases") or []):
                     return char["name"]

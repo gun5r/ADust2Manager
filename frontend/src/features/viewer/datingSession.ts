@@ -44,6 +44,10 @@ export interface SessionHost {
   wake(): void
   /** The camera of a phase is not known yet: its first frame is hidden until it is fitted. */
   expectNewPhase(): void
+  /** Every phase of the scene (a scene split over skeletons has spots for only some of them in the one on screen). */
+  scenePhases(): number[]
+  /** Where the picture of a phase is, once known (the Fit camera finds it). */
+  picture?(phase: number): { minX: number; maxX: number; minY: number; maxY: number } | undefined
   /** Play a clip on the main track (the idle of a phase). */
   playIdle(name: string): void
   /** A scene-ending motion is now the clip on the main track. */
@@ -62,6 +66,8 @@ export class DatingSession {
   hotspots: Hotspot[] = []
   interact = false
   phase = 1
+  /** The phase the scene was in before it came to `phase` (0 until it has moved). */
+  private cameFrom = 0
   tool = 0
   rules: SceneRules | null = null
 
@@ -109,7 +115,7 @@ export class DatingSession {
   private guideTilts: number[] = []
 
   constructor(private host: SessionHost, private hooks: SessionHooks) {
-    this.sceneGuide = new SceneGuide({ player: () => host.player(), hotspots: () => this.hotspots, animations: () => host.animationNames() })
+    this.sceneGuide = new SceneGuide({ player: () => host.player(), hotspots: () => this.hotspots, animations: () => host.animationNames(), picture: (phase) => host.picture?.(phase) })
   }
 
   private get player(): SpinePlayer | null { return this.host.player() }
@@ -181,13 +187,15 @@ export class DatingSession {
 
   /** Phase = which idle pose is shown and which spots are live. */
   setPhase(phase: number): void {
+    if (phase !== this.phase) this.cameFrom = this.phase // asked again for the same phase (a skeleton swap, the touch mode toggled): where it came from stays
     this.phase = phase
     const idle = idleFor(phase, this.host.animationNames())
     if (this.interact && idle) {
       this.host.expectNewPhase()
       this.host.playIdle(idle)
       const group = this.rules?.groups.find((g) => g.group === phase)
-      if (group?.switch && this.host.animationNames().includes(group.switch)) { // the transition clip into this phase, then its idle
+      // the transition clip into a phase belongs to arriving from the one before it: coming back from a later phase (the end of the last one) goes straight to the idle
+      if (group?.switch && this.cameFrom <= phase && this.host.animationNames().includes(group.switch)) { // then its idle
         const state = this.live.animationState
         state.setAnimation(0, group.switch, false)
         state.addAnimation(0, idle, true, 0)
@@ -630,7 +638,7 @@ export class DatingSession {
     const goNext = () => {
       if (!rule.next) return
       // where the scene goes (see phaseAfter); with nowhere to go the idle takes over again
-      const target = phaseAfter(this.rules, spot, phasesOf(this.hotspots))
+      const target = phaseAfter(this.rules, spot, [...new Set([...phasesOf(this.hotspots), ...this.host.scenePhases()])].sort((a, b) => a - b))
       if (target === undefined) {
         const idle = idleFor(spot.phase, this.host.animationNames())
         this.action = 'open'

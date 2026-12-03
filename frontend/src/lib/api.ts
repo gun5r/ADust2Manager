@@ -143,6 +143,8 @@ export const buildModsUrl = (query: ModQuery, offset: number, limit: number): st
 import type { SceneRules } from './dating'
 import type { SoundManifest } from './datingAudio'
 
+export interface DatingSceneRow { scene: string; number: number; character: string | null; costume: string | null; new?: boolean }
+
 /** Sounds of a dating scene (downloaded on demand): what the server knows about it. */
 export interface DatingAudio {
   available: boolean
@@ -369,7 +371,9 @@ export const api = {
   downloadDatingAudio: (scene: string) => json<DatingAudio>(`/api/dating-audio/${encodeURIComponent(scene)}/download`, { method: 'POST' }),
   datingDataInfo: () => json<DatingInfo>('/api/tools/dating-data'),
   downloadDatingSounds: () => json<{ downloaded: number[]; failed: number[] } & DatingInfo>('/api/tools/dating-data/sounds', { method: 'POST' }),
-  datingScenes: () => json<{ scenes: { scene: string; number: number; character: string | null; costume: string | null }[] }>('/api/tools/dating-scenes'),
+  datingScenes: () => json<{ scenes: DatingSceneRow[] }>('/api/tools/dating-scenes'),
+  /** The scenes the game's catalog holds now; `new` ones are missing from this computer's dating data. */
+  checkDatingScenes: () => json<{ version: string; scenes: DatingSceneRow[]; new: number[] }>('/api/tools/dating-scenes/check'),
   downloadDatingScene: (scene: string, root: string) => json<{ folders: string[]; root: string }>('/api/tools/dating-scene', post({ scene, root })),
   deleteCharacters: () => json<{ count: number; costumes: number; updated_at: number | null; portraits: number }>('/api/tools/characters', { method: 'DELETE' }),
   deleteDatingData: () => json<DatingInfo>('/api/tools/dating-data', { method: 'DELETE' }),

@@ -134,6 +134,31 @@ def match_costumes(rules: dict, events: dict, out_path: str = COSTUMES_OUT) -> D
     return result
 
 
+SCENE_SKELETON = re.compile(r"^skeletondata/illust_dating(\d+)(?:_\d+)?/[^/]+\.skel\.bytes$", re.I)
+
+
+def scenes_in_index(index: dict) -> list:
+    """Numbers of the dating scenes the game's catalog holds, from the skeleton of each (`illust_dating<N>` or its phases `_1`, `_2`)."""
+    return sorted({int(m.group(1)) for key in index.get("assetsByExactKey", {}) if (m := SCENE_SKELETON.match(key))})
+
+
+VOICE_BUNDLE = re.compile(r"^bundleinteractionvoice/interaction_char(\d{6})\.bytes$", re.I)
+
+
+def voice_costumes_in_index(index: dict) -> set:
+    """Costume ids that have an interaction-voice bundle in the catalog. In the game this is exactly the set of costumes that have a dating scene
+    (all 22 scenes known when this was written, and nothing else), so a new one appears together with its scene."""
+    return {m.group(1) for key in index.get("assetsByExactKey", {}) if (m := VOICE_BUNDLE.match(key))}
+
+
+def guess_new_scene_costumes(scenes: list, costume_of: dict, voice_costumes: set) -> dict:
+    """{scene number: costume id} for a scene nobody has linked to a costume yet, only when it is unambiguous: exactly one scene without a
+    costume and exactly one dating costume left over. `costume_of` maps the scenes whose costume is known (touch-rule match or website link)."""
+    open_scenes = [n for n in scenes if not costume_of.get(n)]
+    free = voice_costumes - {c for c in costume_of.values() if c}
+    return {open_scenes[0]: next(iter(free))} if len(open_scenes) == 1 and len(free) == 1 else {}
+
+
 def extract_rules(bundle_paths, out_path: str = RULES_OUT) -> dict:
     """Read every dating scene's touch rules from the original dating bundle(s) and write them to out_path. The game keeps all scenes
     in one bundle or (since its November 2026 update) one prefab bundle per scene: each bundle is read on its own (path ids repeat

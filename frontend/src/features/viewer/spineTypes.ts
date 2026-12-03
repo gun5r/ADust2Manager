@@ -90,6 +90,11 @@ export interface SpinePlayer {
   config: { showLoading: boolean }
   play?(): void
   pause?(): void
-  drawFrame?(draw: boolean): void
+  drawFrame?(requestNextFrame?: boolean): void
   dispose?(): void
+  /** The player's own element and the one it was built in (the viewer moves a parked player between parents). */
+  dom?: HTMLElement
+  parent?: HTMLElement
+  /** The player's draw loop asks for a next frame while this is false. */
+  stopRequestAnimationFrame?: boolean
 }

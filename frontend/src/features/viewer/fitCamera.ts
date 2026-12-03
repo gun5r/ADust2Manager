@@ -48,6 +48,8 @@ export class FitCamera {
   private glide: { from: CameraView['frame']; to: CameraView['frame']; t: number } | null = null
   private cache = new Map<number, Rect>()
   private cacheStarted = false
+  /** The first frame of this skeleton used a picture worked out beforehand: the other phases are still to be worked out. */
+  private seeded = false
 
   constructor(private host: FitHost) {}
 
@@ -55,6 +57,7 @@ export class FitCamera {
   reset(): void {
     this.cache.clear()
     this.cacheStarted = false
+    this.seeded = false
     this.unfittable = false
     this.reveal()
   }
@@ -63,6 +66,22 @@ export class FitCamera {
   loaded(): void {
     this.fitted = false
     this.fresh = true
+  }
+
+  /** What is worked out so far (per phase), to keep it while another skeleton of the scene is shown. */
+  snapshot(): Map<number, Rect> {
+    return new Map(this.cache)
+  }
+
+  /** Where the picture of `phase` is (worked out by the Fit), when it is known. */
+  pictureOf(phase: number): Rect | undefined {
+    return this.cache.get(phase)
+  }
+
+  /** A phase whose picture was worked out beforehand (another skeleton measured while it was parked): the next load of it needs no fitting. */
+  seed(phase: number, rect: Rect): void {
+    this.cache.set(phase, rect)
+    this.fitted = true
   }
 
   /** The scene changes phase: the new phase appears already fitted too. */
@@ -86,14 +105,15 @@ export class FitCamera {
       return
     }
     const cached = this.fitted && this.cache.get(this.host.phase()) // a phase worked out beforehand: no waiting, no blink
-    if (cached) { this.apply(cached); this.fresh = false } else this.host.reframe()
+    if (cached) { this.seeded = this.fresh; this.apply(cached); this.fresh = false } else this.host.reframe()
     if (this.fresh && !this.unfittable) this.reveal(false)
     this.timers = [120, 700].map((ms, i) => setTimeout(() => {
       if (generation !== this.host.generation()) return
       this.fit((i === 0 && !this.fitted) || this.snap || this.fresh)
       if (i === 1) {
-        const first = this.fresh
+        const first = this.fresh || this.seeded
         this.fresh = false
+        this.seeded = false
         this.reveal()
         if (first && !this.cacheStarted) { this.cacheStarted = true; this.cachePhases(generation) }
       }
@@ -169,30 +189,36 @@ export class FitCamera {
       const phase = todo.shift()
       const p = this.host.player()
       if (phase === undefined || generation !== this.host.generation() || !p || this.host.dragging()) return
-      const anim = p.skeleton.data.findAnimation(idleFor(phase, this.host.animationNames()) ?? '')
-      if (anim) {
-        const real = p.skeleton, wasPaused = p.paused
-        try {
-          const scratch = new spine.Skeleton(real.data)
-          scratch.setToSetupPose()
-          const skin = this.host.rules()?.groups.find((g) => g.group === phase)?.tools?.find((t) => t.id === 0)?.skin
-          if (skin && real.data.findSkin(skin)) { scratch.setSkinByName(skin); scratch.setSlotsToSetupPose() }
-          anim.apply(scratch, 0.12, 0.12, true, [], 1, spine.MixBlend.setup, spine.MixDirection.mixIn)
-          scratch.updateWorldTransform()
-          p.skeleton = scratch
-          p.paused = true // the player must not apply the running animation to the spare skeleton
-          const rect = this.pictureRect(phase)
-          if (rect) this.cache.set(phase, rect)
-        } catch (e) {
-          console.warn('Fit of a phase could not be worked out (ignored):', e)
-        } finally {
-          p.skeleton = real
-          p.paused = wasPaused
-        }
-      }
+      const rect = this.measure(phase)
+      if (rect) this.cache.set(phase, rect)
       setTimeout(next, 40)
     }
     setTimeout(next, 0)
+  }
+
+  /** Where the picture of `phase` is while the scene sits idle in that phase, worked out on a spare skeleton of the host's player (null when its idle clip is not there). */
+  measure(phase: number): Rect | null {
+    const p = this.host.player()
+    const anim = p?.skeleton.data.findAnimation(idleFor(phase, this.host.animationNames()) ?? '')
+    if (!p || !anim) return null
+    const real = p.skeleton, wasPaused = p.paused
+    try {
+      const scratch = new spine.Skeleton(real.data)
+      scratch.setToSetupPose()
+      const skin = this.host.rules()?.groups.find((g) => g.group === phase)?.tools?.find((t) => t.id === 0)?.skin
+      if (skin && real.data.findSkin(skin)) { scratch.setSkinByName(skin); scratch.setSlotsToSetupPose() }
+      anim.apply(scratch, 0.12, 0.12, true, [], 1, spine.MixBlend.setup, spine.MixDirection.mixIn)
+      scratch.updateWorldTransform()
+      p.skeleton = scratch
+      p.paused = true // the player must not apply the running animation to the spare skeleton
+      return this.pictureRect(phase)
+    } catch (e) {
+      console.warn('Fit of a phase could not be worked out (ignored):', e)
+      return null
+    } finally {
+      p.skeleton = real
+      p.paused = wasPaused
+    }
   }
 
   /** The box of what is drawn (filled, not black: opaque black masks hide the other panels of the skeleton) when the camera shows `view`, as world units. */

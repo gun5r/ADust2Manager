@@ -54,7 +54,8 @@ On Windows run `python packaging/fetch_astcenc.py` once to get the texture encod
 ## Known limits
 
 - Android only, through ADB. There is no iOS or macOS version.
-- A few interactive scenes are stored by the game in several separate parts and cannot be installed as one mod yet.
+- Illustrations cannot be installed for now, until a proper way to do it is developed. They can still be previewed and tried in interactive mode.
+- The desktop mascot (DMascot) only works on KDE Plasma (with manual configuration) for now; Windows support is expected in the future.
 - Modifying game files can go against the game's terms of service. Use it at your own risk.
 
 ## Troubleshooting

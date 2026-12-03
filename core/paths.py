@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 FROZEN = bool(getattr(sys, "frozen", False))
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 if FROZEN:
     APP_DIR = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
     HOME_DIR = os.path.dirname(sys.executable)  # the folder the program was unpacked to

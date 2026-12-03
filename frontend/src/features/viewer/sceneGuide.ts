@@ -6,12 +6,19 @@ import type { SpineAnimation, SpinePlayer, SpineSkeleton } from './spineTypes'
 
 declare const spine: any
 
-interface PhaseMap { reveals: Reveals; art: Rect }
+/** `provisional`: built before the Fit knew where the picture is, so `art` is the loose extent of the drawn parts (a piece parked far away stretches it). */
+interface PhaseMap { reveals: Reveals; art: Rect; provisional: boolean; picture?: Rect }
+
+/** Whether two pictures are the same place (a measurement made while the skeleton waited can differ a little, or a lot, from the live one). */
+const sameRect = (a: Rect, b: Rect): boolean => {
+  const tolerance = 0.1 * Math.max(a.maxX - a.minX, a.maxY - a.minY)
+  return [a.minX - b.minX, a.maxX - b.maxX, a.minY - b.minY, a.maxY - b.maxY].every((d) => Math.abs(d) <= tolerance)
+}
 
 export class SceneGuide {
   private phases = new Map<number, PhaseMap>()
 
-  constructor(private scene: { player: () => SpinePlayer | null; hotspots: () => Hotspot[]; animations: () => string[] }) {}
+  constructor(private scene: { player: () => SpinePlayer | null; hotspots: () => Hotspot[]; animations: () => string[]; /** Where the picture of a phase is, once the Fit has found it. */ picture?: (phase: number) => Rect | undefined }) {}
 
   /** A new skeleton or new rules: the maps are read again. */
   reset(): void { this.phases.clear() }
@@ -32,7 +39,9 @@ export class SceneGuide {
 
   private map(phase: number): PhaseMap | null {
     const cached = this.phases.get(phase)
-    if (cached) return cached
+    const picture = this.scene.picture?.(phase)
+    // a map made without the picture is made again once the Fit has found it, and again when the Fit corrects it
+    if (cached && !(cached.provisional && picture) && !(picture && cached.picture && !sameRect(cached.picture, picture))) return cached
     const built = this.build(phase)
     if (built) this.phases.set(phase, built)
     return built
@@ -54,7 +63,8 @@ export class SceneGuide {
       scratch.updateWorldTransform()
     }
     pose(null, 0)
-    const art = this.artOf(scratch) ?? this.artOf(player.skeleton)
+    const picture = this.scene.picture?.(phase) // the filled pixels of the phase: tight, unlike the boxes of every attachment (Aquila's and the new scene's pieces are parked thousands of units away)
+    const art = picture ? this.widen(picture) : this.artOf(scratch) ?? this.artOf(player.skeleton)
     if (!art) return null
     const visible = () => spots.filter((s) => {
       const bone = scratch.findBone(s.bone)
@@ -75,7 +85,7 @@ export class SceneGuide {
       }
       if (brought.size) reveals.set(spot.bone, [...brought])
     }
-    return { reveals, art }
+    return { reveals, art, provisional: !picture, picture }
   }
 
   /** The picture's extent: its drawn attachments, else (a phase that draws nothing yet) its bones; widened because the game parks spots
@@ -85,7 +95,10 @@ export class SceneGuide {
     const points = boxes.length ? [] : skeleton.bones.filter((b) => !/^point/i.test(b.data.name)).map((b) => ({ x: b.worldX, y: b.worldY }))
     const xs = [...boxes.flatMap((b) => [b.minX, b.maxX]), ...points.map((p) => p.x)], ys = [...boxes.flatMap((b) => [b.minY, b.maxY]), ...points.map((p) => p.y)]
     if (!xs.length) return null
-    const bounds = { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) }
+    return this.widen({ minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) })
+  }
+
+  private widen(bounds: Rect): Rect {
     const margin = 0.2 * Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)
     return { minX: bounds.minX - margin, maxX: bounds.maxX + margin, minY: bounds.minY - margin, maxY: bounds.maxY + margin }
   }

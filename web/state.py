@@ -37,6 +37,31 @@ if DB_PATH != ":memory:":
 character_manager = CharacterManager(BASE_DIR, db)
 import dating_audio  # noqa: E402
 dating_audio.set_scene_links(character_manager.characters)
+
+
+def refresh_scene_guesses() -> dict:
+    """Find, in the game's catalog, the costume of a dating scene that neither the dating tables nor the website link yet, and keep it so the
+    library lists that scene's mods under their character. Leaves what it had when the catalog cannot be read."""
+    import dating_data
+    try:
+        index = manager.get_or_load_index(configured_quality(), None)
+    except Exception as exc:  # offline: keep the last guess
+        print(f"[State] Could not read the game's catalog for new scenes: {exc}")
+        return character_manager.scene_guesses
+    in_game = dating_data.scenes_in_index(index or {})
+    if not in_game:
+        return character_manager.scene_guesses
+    costume_of = {n: dating_audio.scene_costume(n) for n in in_game}
+    for c in character_manager.characters:  # the website's links count as known too
+        for key, costume in (c.get("dating") or {}).items():
+            costume_of[dating_audio.scene_number(key)] = costume
+    # every scene whose costume is known (the dating tables, the website) plus the one the catalog points to for a scene nobody has linked yet:
+    # the library places a scene's mods with the character of its costume, whichever of these knows it
+    known = {n: c for n, c in costume_of.items() if c}
+    character_manager.set_scene_guesses({**known, **dating_data.guess_new_scene_costumes(in_game, costume_of, dating_data.voice_costumes_in_index(index))})
+    return character_manager.scene_guesses
+
+
 # Turbo Mode (a setting) lets several mods repack at once; by default one works at a time.
 manager.work_limit = lambda: 3 if (db.get_config().get("settings") or {}).get("turbo_mode") else 1
 
