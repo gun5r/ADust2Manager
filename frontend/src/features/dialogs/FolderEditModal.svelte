@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../../lib/confirm.svelte'
   import Icon from '../../ui/Icon.svelte'
   import { COLORS } from '../../lib/tabs'
   import type { FolderTab } from '../../lib/api'
@@ -41,7 +42,7 @@
   const clash = $derived(path.trim() && tabs.some((t) => t.id !== tab?.id && samePath(t.path, path)))
 
   /** Clicking outside a new tab's form asks first: a miss click would throw away the name and path typed so far. */
-  const onBackdrop = () => (tab || confirm('Discard this new folder tab?')) && onClose()
+  const onBackdrop = async () => (tab || await ask('Discard this new folder tab?', { danger: true, confirm: 'Discard', title: 'Discard this folder tab' })) && onClose()
 
   function save() {
     if (clash) return

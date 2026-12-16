@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask, notify } from '../../lib/confirm.svelte'
   import { api, type CacheStats } from '../../lib/api'
   import type { AppState } from '../../state/app.svelte'
   import Modal from '../../ui/Modal.svelte'
@@ -17,21 +18,21 @@
   $effect(() => void refresh())
 
   async function clear() {
-    if (!confirm('Are you sure you want to clean the download cache?\n\nThis will remove cached original game bundles and repacked outputs. When mods are installed in the future, original bundles will be downloaded again as needed.')) return
+    if (!await ask('Are you sure you want to clean the download cache?\n\nThis will remove cached original game bundles and repacked outputs. When mods are installed in the future, original bundles will be downloaded again as needed.', { danger: true, confirm: 'Clean cache', title: 'Clean the download cache' })) return
     app.log('Cleaning download cache & repacked outputs...')
     try {
       const { result } = await api.clearCache({ clear_originals: true, clear_repacked: true, clear_catalogs: false, clear_thumbs: false, clear_audio: false })
       app.log(`Cache cleaned successfully: Freed ${result.freed_formatted} (${result.deleted_count} items removed).`, 'success')
-      alert(`Cache cleaned!\nFreed: ${result.freed_formatted}`)
+      await notify(`Cache cleaned!\nFreed: ${result.freed_formatted}`, { title: 'Cache cleaned' })
       await refresh()
     } catch (e) {
       app.log(`Error cleaning cache: ${e}`, 'error')
-      alert(`Failed to clean cache: ${e}`)
+      await notify(`Failed to clean cache: ${e}`, { title: 'Could not clean the cache' })
     }
   }
 
   async function clearAudio() {
-    if (!confirm('Delete the downloaded dating-scene audio?\n\nThe touch simulator plays no sound until you download it again (one button per scene).')) return
+    if (!await ask('Delete the downloaded dating-scene audio?\n\nThe touch simulator plays no sound until you download it again (one button per scene).', { danger: true, confirm: 'Delete', title: 'Delete the downloaded sounds' })) return
     try {
       const { result } = await api.clearCache({ clear_originals: false, clear_repacked: false, clear_catalogs: false, clear_thumbs: false, clear_audio: true })
       app.log(`Dating audio deleted: freed ${result.freed_formatted}.`, 'success')

@@ -91,6 +91,41 @@ def adb_install():
     return adb_info()
 
 
+@router.post("/api/tools/adb/check-permissions")
+def adb_check_permissions(device_id: str = ""):
+    """Run non-destructive read/write/cp/push/mv probes on the connected phone's game cache and return a shareable report."""
+    if not manager.adb.is_adb_available():
+        raise HTTPException(status_code=400, detail="adb is not installed yet. Click Download adb above, then connect your phone.")
+    devices = manager.adb.get_devices()
+    if not devices:
+        raise HTTPException(status_code=400, detail="No phone detected. Connect your phone by USB with USB debugging enabled and File Transfer mode on, then try again.")
+    if device_id:
+        match = next((d for d in devices if d["id"] == device_id), None)
+        if not match:
+            raise HTTPException(status_code=400, detail="The phone was disconnected. Reconnect it and refresh the connection, then try again.")
+        if match["status"] != "device":
+            devices = [match]
+            device = ""
+        else:
+            device = device_id
+    else:
+        device = next((d["id"] for d in devices if d["status"] == "device"), "")
+    if not device:
+        statuses = {d["status"] for d in devices}
+        if "unauthorized" in statuses:
+            raise HTTPException(status_code=400, detail="Phone is unauthorized. Unlock the screen and tap Allow on the USB debugging prompt, then try again.")
+        if "offline" in statuses:
+            raise HTTPException(status_code=400, detail="Phone is offline. Reconnect the USB cable or toggle USB debugging off and back on, then try again.")
+        other = next(iter(statuses))
+        raise HTTPException(status_code=400, detail=f"Phone is in '{other}' mode instead of normal Android. Boot into Android with USB debugging enabled, then try again.")
+    with track("Checking phone ADB permissions", "setup") as t:
+        t.log(f"Running ADB permission checks on {device}...")
+        result = manager.adb.diagnose_permissions(device)
+        failed = sum(1 for c in result["checks"] if c["status"] == "fail")
+        t.log(f"Permission check finished ({failed} failed).", "warning" if failed else "success")
+    return result
+
+
 class ApkRequest(BaseModel):
     path: str
 

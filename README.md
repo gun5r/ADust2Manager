@@ -13,7 +13,7 @@ A mod manager for **Brown Dust 2** on Android that does the heavy work on your P
 - **Conflict resolver**: finds mods that replace the same game file and lets you choose what gets installed.
 - **Spine 4.2 ready**: converts mods made for older Spine versions, on the fly or for a whole library at once.
 - **Damaged file warning**: flags mods with incomplete downloads instead of just showing them broken.
-- **Safe installs**: the original game file on the phone is backed up before it is replaced, and can be restored at any time.
+- **Safe installs**: uploads are staged before replacing the game file, and optional (experimental) on-phone backups can be enabled in Settings.
 - **Portable**: everything stays in the program's folder; deleting it removes it all.
 
 ## Quick start

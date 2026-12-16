@@ -105,6 +105,7 @@ def load_config():
             "expand_console_default": False,
             "auto_expand_on_install": False,
             "auto_mark_installed": True,
+            "backup_before_install": False,
             "show_legend": True
         }
     return cfg

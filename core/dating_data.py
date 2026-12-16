@@ -244,6 +244,8 @@ def _scenes_in(bundle_path: str) -> dict:
                 # Drags move the spot's own bone (the object is an [Override] bone, IK/transform constraints follow); the action
                 # completes when the point reaches the destination rectangle. Rects are in the parent bone's local space.
                 "start": rect_of(spot["_rectTransform"]["m_PathID"]), "dest": rect_of(spot["_interactionPointDestination"]["m_PathID"]),
+                # the spots a drag can be let go on, in the order of its loop / success / fail clips (Yuri's claw machine: 20 positions)
+                "dests": [r for r in (rect_of(d["m_PathID"]) for d in spot.get("_destinations") or []) if r],
                 "area": rect_of(spot["_interactionBoxZoneRectTransform"]["m_PathID"]),
             })
     for s in scenes.values():
@@ -255,6 +257,7 @@ def _scenes_in(bundle_path: str) -> dict:
             if not sp["gauge"]["IsOn"]: del sp["gauge"]
             if not any(sp["longPress"][k] for k in ("loop", "fail", "success")): del sp["longPress"]
             if sp["kind"] != "drag" or not sp["dest"]: del sp["dest"]
+            if not sp["dests"]: del sp["dests"]
             if sp["kind"] != "drag" or not sp["area"]: del sp["area"]
             sp["size"] = [round(v) for v in (sp["start"] or [0, 0, 0, 0])[2:]]  # touchable area / drag handle
             del sp["start"]

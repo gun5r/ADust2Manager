@@ -67,6 +67,13 @@
 </div>
 
 <style>
+  /* two balanced columns on normal screens; collapses to a single scrollable vertical column when the window is too narrow or too short */
+  .s-page { display: block; columns: 2 22rem; column-gap: 2rem; }
+  .s-page > .s-section { break-inside: avoid; margin-bottom: 1.6rem; }
+  @media (max-width: 1040px), (max-height: 700px) {
+    .s-page { display: flex; flex-direction: column; columns: auto; }
+    .s-page > .s-section { margin-bottom: 0; }
+  }
   /* a tiny preview of the theme: three diagonal bands (page, a lighter band, the accent). The ring is a shadow, not a border: a border
      would show the gradient repeating (blue lines on the top and left edges). The colours are the themes' own, written once here. */
   .swatch { width: 28px; height: 28px; flex: none; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--tint-4); background: linear-gradient(135deg, var(--a) 0 34%, var(--b) 34% 67%, var(--c) 67% 100%) no-repeat; }

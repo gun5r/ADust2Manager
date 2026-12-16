@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../../lib/confirm.svelte'
   import ToolBar from './ToolBar.svelte'
   import { onMount } from 'svelte'
   import { api, type PhoneBackup } from '../../lib/api'
@@ -34,19 +35,27 @@
     return { kind: ok === list.length ? 'ok' : 'error', text: `${ok} of ${list.length} ${done}.` }
   })
 
-  const restore = (list: PhoneBackup[]) => {
-    if (!confirm(`Restore ${list.length === 1 ? 'this original file' : `all ${list.length} original files`} on the phone?\n\nThe mod that replaced it goes away and the game's original comes back; the backup is used up. Mods you installed there stay marked as installed in the manager.`)) return
+  const restore = async (list: PhoneBackup[]) => {
+    if (!await ask(`Restore ${list.length === 1 ? 'this original file' : `all ${list.length} original files`} on the phone?\n\nThe mod that replaced it goes away and the game's original comes back; the backup is used up. Mods you installed there stay marked as installed in the manager.`, { confirm: 'Restore', title: 'Restore on the phone' })) return
     void each('Restoring…', list, api.restoreBackup, 'restored')
   }
-  const remove = (list: PhoneBackup[]) => {
-    if (!confirm(`Delete ${list.length === 1 ? 'this backup' : `all ${list.length} backups`}?\n\nThe installed mods stay as they are. You can always get the game's original files back with the repair or re-download button in the game.`)) return
+  const remove = async (list: PhoneBackup[]) => {
+    if (!await ask(`Delete ${list.length === 1 ? 'this backup' : `all ${list.length} backups`}?\n\nThe installed mods stay as they are. You can always get the game's original files back with the repair or re-download button in the game.`, { danger: true, confirm: 'Delete', title: 'Delete backups' })) return
     void each('Deleting…', list, api.deleteBackup, 'deleted')
   }
   const when = (seconds: number) => new Date(seconds * 1000).toLocaleString()
 </script>
 
 <div class="s-panel" data-ui="backups-tool"><div class="s-page">
-  <p class="s-lead">Before a mod overwrites a game file, the original is kept on the phone. Restore puts it back (the mod goes away); Delete keeps the mod and removes the backup.</p>
+  <section class="s-section">
+    <h3 class="s-title">Options</h3>
+    <div class="s-card">
+      <label class="s-row">
+        <span class="s-text"><strong>Back up original files on phone</strong><span class="warn">Experimental: copies the original bundle before installing. May fail with permission errors on some phones.</span></span>
+        <input class="s-switch" type="checkbox" role="switch" checked={app.config?.settings?.backup_before_install === true} onchange={(e) => app.saveSettings({ backup_before_install: e.currentTarget.checked })} />
+      </label>
+    </div>
+  </section>
   <section class="s-section">
     <h3 class="s-title">Backups on the phone</h3>
     <div class="s-card">

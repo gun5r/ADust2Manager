@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, type DatingInfo } from '../../lib/api'
+  import { ask } from '../../lib/confirm.svelte'
+  import { api, type AdbPermissionReport, type DatingInfo } from '../../lib/api'
   import { friendly, ToolRun } from '../../lib/toolRun.svelte'
   import { formatBytes } from '../../lib/duplicates'
   import { portraitEligible } from '../../lib/portraits'
@@ -53,6 +54,8 @@
   $effect(() => { void refresh(); void refreshChars(); void refreshThumbs(); void app.portraits.refresh() })
   let adbFound = $state<boolean | null>(null)
   let adbPath = $state('')
+  let permReport = $state<AdbPermissionReport | null>(null)
+  let copiedReport = $state(false)
   const refreshAdb = async () => { try { const r = await api.adbInfo(); adbFound = r.found; adbPath = r.found ? r.path : '' } catch { /* keeps the last state */ } }
   const installAdb = () => tool.run('Downloading adb…', async () => {
     await api.installAdb()
@@ -60,6 +63,33 @@
     void app.refreshDevices?.()
     return 'adb is ready. Connect your phone with USB debugging on.'
   })
+  const checkPermissions = () => tool.run('Checking phone ADB permissions…', async () => {
+    const dev = app.adb.state === 'connected' ? (app.devices[0]?.id ?? '') : ''
+    permReport = await api.checkAdbPermissions(dev)
+    copiedReport = false
+    if (!permReport.device.game_installed) {
+      return { kind: 'error', text: 'Brown Dust 2 was not detected on this phone (not installed, or inside Secure Folder / another user). Copy the report to share it.' }
+    }
+    const listCheck = permReport.checks.find((c) => c.id === 'list_cache')
+    if (listCheck?.status === 'fail' && /no such file/i.test(listCheck.detail)) {
+      return { kind: 'error', text: 'Game cache folder not found yet. Open Brown Dust 2 once on the phone so it creates its cache, then check again.' }
+    }
+    const failed = permReport.checks.filter((c) => c.status === 'fail').length
+    return failed
+      ? { kind: 'error', text: `${failed} check${failed === 1 ? '' : 's'} failed. Copy the report to share it.` }
+      : 'All permission checks passed.'
+  })
+  async function copyReport() {
+    if (!permReport) return
+    try {
+      await navigator.clipboard.writeText(permReport.report)
+      copiedReport = true
+      setTimeout(() => { copiedReport = false }, 2000)
+    } catch {
+      tool.message = { kind: 'error', text: 'Could not copy automatically. Expand Raw report below and copy it manually.' }
+    }
+  }
+  const permStepClass = (s: AdbPermissionReport['checks'][number]['status']) => (s === 'pass' ? 'ok' : s === 'fail' ? 'error' : s === 'skip' ? 'skip' : 'wait')
   $effect(() => { void refreshAdb() })
   const when = (t: number | null | undefined) => (t ? new Date(t * 1000).toLocaleString() : 'Never')
 
@@ -67,6 +97,19 @@
     `Done: ${r.scenes} scenes, ${r.spots} spots, ${r.matched} matched to their sound banks.` + (r.unmatched.length ? ` No sound match for scene(s) ${r.unmatched.join(', ')}.` : '')
 
   let apkPath = $state('')
+  let browsingApk = $state(false)
+  /** The computer's own file window (opened by the manager) for the game's APK; when it cannot be opened the path is typed or pasted instead. */
+  async function browseApk() {
+    browsingApk = true
+    try {
+      const chosen = (await api.pickFile('apk', apkPath)).path
+      if (chosen) apkPath = chosen
+    } catch (e) {
+      tool.message = { kind: 'error', text: `${e instanceof Error ? e.message : String(e)}. Copy the file's path from your file manager and paste it in the field.` }
+    } finally {
+      browsingApk = false
+    }
+  }
   const updateFromApk = () => tool.run('Updating the dating data from the APK file…', async () => datingSummary(await api.updateDatingDataFromApk(apkPath))).then(refresh)
   const update = () => tool.run('Updating the dating data from the phone…', async () => datingSummary(await api.updateDatingData())).then(refresh)
 
@@ -88,7 +131,7 @@
   }
 
   async function removePortraits() {
-    if (!confirm('Delete all generated mod portraits? You can generate them again at any time.')) return
+    if (!await ask('Delete all generated mod portraits? You can generate them again at any time.', { danger: true, confirm: 'Delete', title: 'Delete the mod portraits' })) return
     await tool.run('Deleting the mod portraits…', async () => {
       thumbs = await api.deletePortraits()
       await app.portraits.refresh()
@@ -97,7 +140,7 @@
   }
 
   async function removeCharacters() {
-    if (!confirm('Delete all character data?\n\nNames, costume names, dating links and costume portraits are removed, and your mods are listed under Others until you press Update Characters, which rebuilds everything from the website and the game.')) return
+    if (!await ask('Delete all character data?\n\nNames, costume names, dating links and costume portraits are removed, and your mods are listed under Others until you press Update Characters, which rebuilds everything from the website and the game.', { danger: true, confirm: 'Delete', title: 'Delete the character data' })) return
     await tool.run('Deleting the character data…', async () => {
       await app.deleteCharacters()
       return 'Character data deleted. Press Update Characters to rebuild it.'
@@ -110,7 +153,7 @@
   }).then(refresh)
 
   async function remove() {
-    if (!confirm('Delete the dating data?\n\nThe touch simulator and its sounds stop working until you update it again from a connected phone.')) return
+    if (!await ask('Delete the dating data?\n\nThe touch simulator and its sounds stop working until you update it again from a connected phone.', { danger: true, confirm: 'Delete', title: 'Delete the scene data' })) return
     await tool.run('Deleting the dating data…', async () => { info = await api.deleteDatingData(); return 'Dating data deleted.' })
   }
 
@@ -157,7 +200,7 @@
   }).then(() => Promise.all([refresh(), refreshChars()]))
 </script>
 
-<Modal label="Settings / Tools" width="1060px" height="700px" {onClose}>
+<Modal label="Settings / Tools" width="1060px" height="740px" {onClose}>
   {#snippet title()}Settings <span class="slash">/</span> <span class="crumb">{current?.name ?? ''}</span>{/snippet}
   <div class="layout">
     <nav class="list" aria-label="Settings and tools">
@@ -194,7 +237,8 @@
                 <div class="s-row note"><span class="s-text"><span>The dating data cannot be downloaded from the BD2 CDN: choose one method to get it, either the game's APK file or your phone.</span></span></div>
                 <div class="s-row stack">
                   <div class="s-text"><strong>Game APK</strong></div>
-                  <div class="s-ctl"><input class="tool-field grow" type="text" spellcheck="false" placeholder="/path/to/browndust2.apk" bind:value={apkPath} aria-label="Path of the game's APK file" /></div>
+                  <div class="s-ctl"><input class="tool-field grow" type="text" spellcheck="false" placeholder="/path/to/browndust2.apk" bind:value={apkPath} aria-label="Path of the game's APK file" />
+                    <button type="button" class="tool-btn" title="Choose the file in a window of your system" disabled={browsingApk || busy} onclick={browseApk}>{browsingApk ? 'Waiting…' : 'Browse…'}</button></div>
                 </div>
                 <div class="or" role="separator"><span>Or</span></div>
                 <div class="s-row stack">{@render adbBar()}</div>
@@ -233,7 +277,8 @@
             <h3 class="s-title">Update</h3>
             <div class="s-card">
               <div class="s-row stack"><div class="s-text"><strong>Game APK file</strong></div>
-                <div class="s-ctl"><input class="tool-field grow" type="text" spellcheck="false" placeholder="/path/to/browndust2.apk" bind:value={apkPath} onkeydown={(e) => e.key === 'Enter' && apkPath.trim() && updateFromApk()} aria-label="Path of the game's APK file" /></div></div>
+                <div class="s-ctl"><input class="tool-field grow" type="text" spellcheck="false" placeholder="/path/to/browndust2.apk" bind:value={apkPath} onkeydown={(e) => e.key === 'Enter' && apkPath.trim() && updateFromApk()} aria-label="Path of the game's APK file" />
+                  <button type="button" class="tool-btn" title="Choose the file in a window of your system" disabled={browsingApk || busy} onclick={browseApk}>{browsingApk ? 'Waiting…' : 'Browse…'}</button></div></div>
               <div class="s-row stack">{@render adbBar()}</div>
             </div>
           </section>
@@ -293,13 +338,50 @@
       {:else if selected === 'scenes'}
         <DatingScenesTool {app} {tool} />
       {:else if selected === 'troubleshooting'}
-        <div class="s-page">
+        <div class="s-page" data-ui="troubleshooting-tool">
           <section class="s-section">
             <h3 class="s-title">Phone connection</h3>
             <div class="s-card">
               <div class="s-row"><span class="s-text"><strong>adb</strong></span><span class="s-value" class:warn={adbFound === false}>{adbFound === null ? '…' : adbFound ? 'Available' : 'Not found'}</span></div>
               {#if adbPath}<div class="s-row"><span class="s-text"><strong>Location</strong></span><span class="s-value path">{adbPath}</span></div>{/if}
               <div class="s-row"><div class="s-text"><strong>{adbFound ? 'Download adb again' : 'Download adb'}</strong><span>adb is how the manager talks to your phone. If it is missing, this downloads Google's platform-tools into the manager's own folder.</span></div><button class="tool-btn primary" disabled={busy} onclick={installAdb}>{adbFound ? 'Download again' : 'Download adb'}</button></div>
+            </div>
+          </section>
+          <section class="s-section">
+            <h3 class="s-title">Phone permissions</h3>
+            <div class="s-card">
+              <div class="s-row">
+                <div class="s-text">
+                  <strong>Check ADB permissions</strong>
+                  <span>Tests listing, writing, copying (cp), uploading (adb push) and renaming (mv) in the game cache without modifying game files.</span>
+                </div>
+                <div class="s-ctl">
+                  {#if permReport}
+                    <button class="tool-btn" onclick={copyReport}><Icon name={copiedReport ? 'check' : 'copy'} size={14} /> {copiedReport ? 'Copied' : 'Copy report'}</button>
+                  {/if}
+                  <button class="tool-btn primary" disabled={busy} onclick={checkPermissions}>Check permissions</button>
+                </div>
+              </div>
+              {#if permReport}
+                <div class="s-row perm-meta">
+                  <span class="s-text">
+                    <strong>{permReport.device.label}</strong>
+                    <span>{permReport.device.android} · {permReport.device.game_installed ? 'Game installed' : 'Game not detected'}</span>
+                  </span>
+                </div>
+                {#each permReport.checks as c (c.id)}
+                  <div class="s-row s-step {permStepClass(c.status)} perm-row">
+                    <span class="mark">
+                      {#if c.status === 'pass'}<Icon name="check" size={14} />{:else if c.status === 'fail'}<Icon name="x" size={14} />{:else if c.status === 'skip'}<Icon name="ban" size={13} />{:else}<Icon name="circle" size={11} />{/if}
+                    </span>
+                    <span class="s-text perm-text"><strong>{c.label}</strong><span class="perm-detail">{c.detail}</span></span>
+                  </div>
+                {/each}
+                <details class="perm-raw">
+                  <summary>Raw report</summary>
+                  <pre>{permReport.report}</pre>
+                </details>
+              {/if}
             </div>
           </section>
           <section class="s-section">
@@ -329,14 +411,14 @@
   .slash { margin: 0 0.35rem; color: var(--text-dim); font-weight: 400; }
   .crumb { font-weight: 700; }
   .layout { display: grid; grid-template-columns: 240px 1fr; gap: 1.1rem; height: 100%; min-height: 0; }
-  .list { position: relative; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; padding: 0.2rem 0.9rem 0.2rem 0; }
+  .list { position: relative; display: flex; flex-direction: column; gap: 3px; overflow: hidden; padding: 0.15rem 0.9rem 0.15rem 0; }
   /* a short bar, not a panel edge, separates the sections from the page on the right */
   .layout { position: relative; }
   .layout::before { content: ''; position: absolute; left: 240px; top: 8%; bottom: 8%; width: 1px; margin-left: calc(0.55rem - 1px); background: var(--border-subtle); pointer-events: none; }
-  .group { margin: 1.1rem 0 0.3rem 0.9rem; font-size: var(--fs-sm); font-weight: 600; color: var(--text-dim); }
-  .item { display: flex; align-items: center; gap: 0.7rem; text-align: left; padding: 0.8rem 0.9rem; border-radius: var(--radius-md); border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+  .group { margin: 0.85rem 0 0.2rem 0.9rem; font-size: var(--fs-sm); font-weight: 600; color: var(--text-dim); }
+  .item { display: flex; align-items: center; gap: 0.7rem; text-align: left; padding: 0.72rem 0.9rem; border-radius: var(--radius-md); border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
   .item:hover { background: var(--tint-2); }
-  .item strong { color: inherit; font-size: var(--fs-lg); font-weight: 600; }
+  .item strong { color: inherit; font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; }
   .item:hover { color: var(--text-main); }
   .item.active { background: var(--tint-3); color: var(--text-main); }
   .panel { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; min-height: 0; }
@@ -347,4 +429,15 @@
   .adb:hover .retry { color: var(--text-main); }
   .s-value.path { word-break: break-all; font-weight: 500; max-width: 28rem; }
   b.warn { color: var(--warn-text); }
+  .perm-meta { border-top: 1px solid var(--border-subtle); }
+  .perm-row { min-height: 2.75rem; padding: 0.55rem 1.15rem; border-top: 1px solid var(--border-subtle); }
+  .perm-text { flex: 1; }
+  .perm-detail { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-xs); }
+  .perm-raw { border-top: 1px solid var(--border-subtle); padding: 0.7rem 1.15rem; }
+  .perm-raw summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); user-select: none; }
+  .perm-raw summary:hover { color: var(--text-main); }
+  .perm-raw pre { margin: 0.65rem 0 0; padding: 0.75rem 0.9rem; background: var(--surface-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5; color: var(--text-main); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  /* shorter screens: keep the full font size and tighten vertical padding slightly so all tabs still fit without a scrollbar */
+  @media (max-height: 780px) { .list { gap: 2px; } .item { padding: 0.54rem 0.9rem; } .group { margin: 0.55rem 0 0.15rem 0.9rem; } }
+  @media (max-height: 640px) { .item { padding: 0.36rem 0.85rem; } .group { margin: 0.35rem 0 0.1rem 0.85rem; } }
 </style>

@@ -27,6 +27,8 @@ export interface SpotRule {
   longPress?: { type: number; threshold: number; loop: string[]; fail: string[]; success: string[] }
   /** Drags with a destination: `[x, y, width, height]` in the spot bone's parent space; reaching it completes the action. */
   dest?: [number, number, number, number]
+  /** The spots a drag can be let go on (`[x, y, width, height]` in the spot bone's parent space), one per entry of the long press's loop / success / fail clips. */
+  dests?: number[][]
   /** Where the finger of a drag may go, `[x, y, width, height]` around its centre; drags that end a phase without a `dest` (Scheherazade's thighs) are done when they reach it. */
   area?: [number, number, number, number]
   /** `[width, height]` of the spot's touchable rectangle (world units). */
@@ -196,6 +198,23 @@ export function withOverrides(scene: string | null, rules: SceneRules): SceneRul
 export function phaseAfter(rules: SceneRules | null, spot: Hotspot, phases: number[]): number | undefined {
   const branch = rules?.nextPhase?.[`${spot.phase}_${spot.rule?.id ?? spot.id}`]
   return branch ?? phases.find((n) => n > spot.phase) ?? phases.filter((n) => n < spot.phase).pop()
+}
+
+/**
+ * A drag whose long press picks its clips by WHERE the finger is: one destination per loop / success / fail clip (Yuri's claw machine: 20
+ * positions). Holding over destination i plays loop i, letting go over it plays success i, letting go anywhere else plays the fail clip.
+ */
+export const isPositional = (rule: SpotRule | undefined): rule is SpotRule & { longPress: NonNullable<SpotRule['longPress']>; dests: number[][] } =>
+  !!rule?.longPress && (rule.dests?.length ?? 0) >= 2 && rule.longPress.success.length === rule.dests!.length
+
+/** The destination holding the point: the one whose centre is nearest when several do, -1 when none. */
+export function destinationAt(dests: readonly number[][], x: number, y: number): number {
+  let best = -1, bestDistance = Infinity
+  dests.forEach((d, i) => {
+    const distance = Math.hypot(x - d[0], y - d[1])
+    if (Math.abs(x - d[0]) <= d[2] / 2 && Math.abs(y - d[1]) <= d[3] / 2 && distance < bestDistance) { best = i; bestDistance = distance }
+  })
+  return best
 }
 
 /** Where a scene-ending drag has to get to: its destination, else the middle of its area. */

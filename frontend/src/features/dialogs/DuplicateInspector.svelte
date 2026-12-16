@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask, notify } from '../../lib/confirm.svelte'
   import Icon from '../../ui/Icon.svelte'
   import { api, type DuplicateSide, type ExactDuplicate, type NameCollision } from '../../lib/api'
   import { keepPlans, tabOf } from '../../lib/duplicates'
@@ -27,11 +28,11 @@
   }
 
   async function deleteOne(side: DuplicateSide, pair: ExactDuplicate) {
-    if (!confirm(`Are you sure you want to permanently delete this duplicate folder from disk?\n\n${side.folder_path}`)) return
+    if (!await ask(`Are you sure you want to permanently delete this duplicate folder from disk?\n\n${side.folder_path}`, { danger: true, confirm: 'Delete', title: 'Delete duplicate folder' })) return
     try {
       await remove([side.folder_path], 'Duplicate folder deleted successfully.', [pair])
     } catch (e) {
-      alert(`Could not delete folder: ${e}`)
+      await notify(`Could not delete folder: ${e}`, { title: 'Could not delete' })
     }
   }
 
@@ -39,14 +40,14 @@
     const unique = [...new Set(plan.deletePaths)]
     const sample = unique.slice(0, 5).map((p) => `• ${p}`).join('\n')
     const more = unique.length > 5 ? `\n...and ${unique.length - 5} more folder(s)` : ''
-    if (!confirm(`Save all "${plan.tab.name}" mods?\n\nThis will KEEP all original mods inside:\n${plan.tab.path}\n\nAnd PERMANENTLY DELETE ${unique.length} duplicate copy/copies located in other folders:\n${sample}${more}\n\nProceed with permanent deletion?`)) return
+    if (!await ask(`Save all "${plan.tab.name}" mods?\n\nThis will KEEP all original mods inside:\n${plan.tab.path}\n\nAnd PERMANENTLY DELETE ${unique.length} duplicate copy/copies located in other folders:\n${sample}${more}\n\nProceed with permanent deletion?`, { danger: true, confirm: 'Delete duplicates', title: 'Keep originals, delete duplicates' })) return
     busy = plan.tab.id
     try {
       const gone = new Set(unique)
       const pairs = duplicates.filter((d) => gone.has(d.mod1.folder_path) || gone.has(d.mod2.folder_path))
       await remove(unique, `Duplicate resolved: preserved in "${plan.tab.name}" and deleted from other folder.`, pairs)
     } catch (e) {
-      alert(`Error deleting duplicate copies: ${e}`)
+      await notify(`Error deleting duplicate copies: ${e}`, { title: 'Could not delete' })
     } finally {
       busy = ''
     }
@@ -61,7 +62,7 @@
       app.log(`Renamed collision folder to "${next}".`, 'success')
       if (refresh) await app.refreshLibrary()
     } catch (e) {
-      alert(`Could not rename folder: ${e}`)
+      await notify(`Could not rename folder: ${e}`, { title: 'Could not rename' })
     }
   }
 

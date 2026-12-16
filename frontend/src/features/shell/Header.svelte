@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../../lib/confirm.svelte'
   import Button from '../../ui/Button.svelte'
   import Icon from '../../ui/Icon.svelte'
   import IconButton from '../../ui/IconButton.svelte'
@@ -9,12 +10,12 @@
 
   /** Stops the manager (it runs without a window of its own) and says so on the page. */
   async function quit() {
-    if (!confirm('Quit the manager? Anything still preparing or transferring is stopped.')) return
+    if (!await ask('Quit the manager? Anything still preparing or transferring is stopped.', { danger: true, confirm: 'Quit', title: 'Quit the manager' })) return
     await api.quit().catch(() => {})
     document.body.innerHTML = '<p style="font:16px system-ui;padding:2rem;color:#ccc">ADust2Manager has stopped. You can close this tab.</p>'
   }
 
-  let { adb, cache, queueCount, queueText, queueFailed, onQueue, onRefreshAdb, onSettings, mascotCount = 0, onMascots, onTools }: {
+  let { adb, cache, queueCount, queueText, queueFailed, onQueue, onRefreshAdb, onSettings, mascotCount = 0, onMascots, onTools, onHelp }: {
     adb: { state: AdbState; label: string }
     cache: string
     queueCount: number
@@ -27,6 +28,7 @@
     mascotCount?: number
     onMascots?: () => void
     onTools?: () => void
+    onHelp?: () => void
   } = $props()
 </script>
 
@@ -76,6 +78,7 @@
       <span class="label clabel">Cache:</span>
       <strong>{cache}</strong>
     </button>
+    <IconButton title="Guide & Help" aria-label="Guide and help" onclick={onHelp}><Icon name="circle-help" size={16} /></IconButton>
     <IconButton title="Quit the manager" aria-label="Quit the manager" onclick={quit}><Icon name="power" size={15} /></IconButton>
   </div>
 </header>

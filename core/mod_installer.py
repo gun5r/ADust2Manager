@@ -218,7 +218,8 @@ class InstallerMixin:
         mod_folder: str,
         device_id: str,
         quality: str = "HD",
-        log_cb = None
+        log_cb = None,
+        backup_original: bool = False
     ) -> Tuple[bool, str]:
         """
         End-to-end mod installation:
@@ -263,7 +264,7 @@ class InstallerMixin:
             local_data_path=repacked_path,
             bundle_name=b_name,
             bundle_hash=b_hash,
-            backup_original=True,
+            backup_original=backup_original,
             progress_callback=log_cb
         )
 

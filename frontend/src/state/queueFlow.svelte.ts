@@ -1,3 +1,4 @@
+import { ask } from '../lib/confirm.svelte'
 /** Everything between "Prepare for Install" and the phone: conflict checks, shared bundles, the cache list and transfer. */
 import { api, type CachedBundle, type Config, type Device, type SharedBundleGroup, type SharedMod } from '../lib/api'
 import type { IndexMod } from '../lib/classify'
@@ -131,7 +132,7 @@ export class QueueFlow {
     if (!this.deviceId) return void (this.transferMessage = 'No phone connected. Connect it with USB debugging enabled, then press Check ADB.')
     // Mods in one game bundle replace each other when uploaded separately, so the ones still preparing may belong with the ready ones.
     const pending = this.host.runner.jobs.filter((j) => j.status === 'queued' || j.status === 'preparing').length
-    if (pending && !confirm(`${pending} mod(s) are still preparing.\n\nMods that share a game bundle with the ready ones (for example other dating mods) are only installed together if you wait for them. Transfer the ready mods now anyway?`)) return
+    if (pending && !await ask(`${pending} mod(s) are still preparing.\n\nMods that share a game bundle with the ready ones (for example other dating mods) are only installed together if you wait for them. Transfer the ready mods now anyway?`, { confirm: 'Transfer now', title: 'Mods still preparing' })) return
     const outcome = await this.host.runner.transfer(this.deviceId)
     if (outcome.status === 'conflicts') this.queueConflicts = outcome.conflicts
     else if (outcome.status === 'error') this.transferMessage = outcome.message
@@ -194,7 +195,7 @@ export class QueueFlow {
   }
 
   async deleteCached(item: CachedBundle) {
-    if (!confirm(`Delete the prepared files of "${item.mod_name}" from the cache?`)) return
+    if (!await ask(`Delete the prepared files of "${item.mod_name}" from the cache?`, { danger: true, confirm: 'Delete', title: 'Delete prepared files' })) return
     try {
       await api.deleteCachedBundle(item.folder_name)
       this.host.log(`Deleted "${item.mod_name}" from the cache.`, 'success')

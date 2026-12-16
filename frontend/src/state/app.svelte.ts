@@ -1,3 +1,4 @@
+import { ask } from '../lib/confirm.svelte'
 /** Application-wide state for the new layout: config, devices, cache size and the queue runner. */
 import { api, type CacheStats, type Config, type Device, type ExactDuplicate, type FolderTab, type NameCollision, type Settings } from '../lib/api'
 import type { IndexMod } from '../lib/classify'
@@ -36,6 +37,8 @@ export class AppState {
   scanning = $state(false)
   settingsOpen = $state(false)
   toolsOpen = $state(false)
+  helpOpen = $state(false)
+  firstRunNotice = $state(false)
   /** The tab Settings / Tools opens on (taken once, then back to Settings). */
   toolsTab = $state('settings')
   /** The mod whose skeleton dialog is open (opened from the viewer's Skeleton Fix button). */
@@ -184,12 +187,20 @@ export class AppState {
     }
   }
 
-  /** A computer with no character list or dating tables yet (nothing is bundled with the program): point at Settings / Tools > Initial Setup. */
+  /** A computer with no character list or dating tables yet (nothing is bundled with the program): point at Settings > Initial Setup and Help (?). */
   private async firstRunHint() {
     try {
       const [chars, dating] = await Promise.all([api.charactersInfo(), api.datingDataInfo()])
-      if (!chars.count || !dating.files) this.log('First run: open Settings / Tools > Initial Setup to get the character list, the dating simulator data and the sounds from the game.', 'warning')
+      let hidden = false
+      try { hidden = localStorage.getItem('adust2.hideFirstRun') === '1' } catch { /* private window */ }
+      this.firstRunNotice = !chars.count && !hidden
+      if (!chars.count || !dating.files) this.log('First run: open Settings > Initial Setup or the Help (?) icon in the top-right corner to get the character list, the dating simulator data and the sounds from the game.', 'warning')
     } catch { /* the server is not ready yet; the hint is only a convenience */ }
+  }
+
+  dismissFirstRun() {
+    this.firstRunNotice = false
+    try { localStorage.setItem('adust2.hideFirstRun', '1') } catch { /* private window */ }
   }
 
   // ---- library actions ------------------------------------------------------------------------------------------
@@ -286,9 +297,9 @@ export class AppState {
   /** Merge a mod's Spine textures, or restore the originals if it is already merged; then refresh its flags. */
   async toggleMerge(mod: IndexMod) {
     const merging = !mod.has_backup
-    const ok = confirm(merging
+    const ok = await ask(merging
       ? `Merge Spine textures for "${mod.name}"?\n\nThis will horizontally stitch PNG textures together, recalculate .atlas coordinates (both Spine 4 bounds & Spine 3.8 xy), and back up originals in .old/.\nThis resolves character loading crashes in-game.`
-      : `Revert merged textures for "${mod.name}"?\n\nThis will restore the original unmerged PNGs and .atlas file from the .old/ backup folder.`)
+      : `Revert merged textures for "${mod.name}"?\n\nThis will restore the original unmerged PNGs and .atlas file from the .old/ backup folder.`, { confirm: merging ? 'Merge' : 'Revert', title: merging ? 'Merge textures' : 'Revert the merge' })
     if (!ok) return
     try {
       const result = await (merging ? api.mergeSpine(mod.folder_path) : api.revertMerge(mod.folder_path))
@@ -345,6 +356,7 @@ export class AppState {
   /** Tools > Characters: refresh names/costumes/portraits from the community database, then re-match the library. */
   async updateCharacters() {
     const result = await api.updateCharacters()
+    if (result.total > 0) this.firstRunNotice = false
     this.library.roster = (await api.characters()).characters
     this.log(`Characters updated: ${result.added} added, ${result.updated} updated (${result.total} total).`, 'success')
     await this.refreshLibrary() // mods are matched to characters while scanning

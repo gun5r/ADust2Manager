@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../../lib/confirm.svelte'
   import { onMount, untrack } from 'svelte'
   import Icon from '../../ui/Icon.svelte'
   import StatusLight from '../../ui/StatusLight.svelte'
@@ -101,17 +102,17 @@
   }
 
   /** Open another pack from the Packs list; chosen variants of the current one would be lost, so ask first. */
-  function switchPack(target: IndexMod) {
+  async function switchPack(target: IndexMod) {
     if (target.folder_path === mod.folder_path || (pack && target.folder_path === pack.folder_path)) return
-    if (viewer.chosen.length && !confirm(`${viewer.chosen.length} variant(s) are selected for install in this pack.\n\nOpening another pack discards that selection. Continue?`)) return
+    if (viewer.chosen.length && !await ask(`${viewer.chosen.length} variant(s) are selected for install in this pack.\n\nOpening another pack discards that selection. Continue?`, { confirm: 'Open it', title: 'Open another pack' })) return
     viewer.show(target)
   }
 
   /** A click on the dimmed area closes the viewer, after asking when something selected would be lost or is still pending. */
-  function onBackdrop(e: MouseEvent) {
+  async function onBackdrop(e: MouseEvent) {
     if (e.target !== e.currentTarget) return
-    if (pack && viewer.chosen.length && !confirm(`${viewer.chosen.length} variant(s) are selected for install in this pack and have not been prepared.\n\nClose the preview and discard that selection?`)) return
-    if (!pack && lib.selected.size && !confirm(`${lib.selected.size} mod(s) are selected for batch install.\n\nThey stay selected after closing. Close the preview?`)) return
+    if (pack && viewer.chosen.length && !await ask(`${viewer.chosen.length} variant(s) are selected for install in this pack and have not been prepared.\n\nClose the preview and discard that selection?`, { danger: true, confirm: 'Close and discard', title: 'Close the preview' })) return
+    if (!pack && lib.selected.size && !await ask(`${lib.selected.size} mod(s) are selected for batch install.\n\nThey stay selected after closing. Close the preview?`, { confirm: 'Close', title: 'Close the preview' })) return
     viewer.close()
   }
 

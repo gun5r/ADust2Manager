@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../../lib/confirm.svelte'
   import ToolBar from './ToolBar.svelte'
   import Icon from '../../ui/Icon.svelte'
   import { onMount } from 'svelte'
@@ -61,9 +62,9 @@
 
   const autoFix = () => run((r) => r.donors[0]?.folder_path ?? 'game')
   const fixChosen = () => run((r) => r.choice)
-  function downloadAll() {
+  async function downloadAll() {
     const n = open.length
-    if (!confirm(`Download the game's original skeleton for all ${n} mods, even those that have a donor?\n\nEvery different game file is downloaded from the official servers, one after another. Fetching many files in a short time can get your IP rate limited by them.\n\nContinue?`)) return
+    if (!await ask(`Download the game's original skeleton for all ${n} mods, even those that have a donor?\n\nEvery different game file is downloaded from the official servers, one after another. Fetching many files in a short time can get your IP rate limited by them.\n\nContinue?`, { confirm: 'Download', title: 'Download original skeletons' })) return
     void run(() => 'game')
   }
   const single = (row: Row) => tool.run(`Fixing the skeleton of ${row.name}…`, async () => {

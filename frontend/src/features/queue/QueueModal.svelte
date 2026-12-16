@@ -153,7 +153,7 @@
           <div class="items">
             {#each failed as job (job.id)}
               <div class="item">
-                <div class="left"><span class="name">{job.mod_name}{#if isMerged(job)}<span class="mini merged" title="Its Spine textures are merged: if this mod causes a problem in game, that may be the reason">Merged</span>{/if}</span><span class="desc bad-text"><Icon name="triangle-alert" size={14} color="var(--warn-text)" /> {job.error || 'Failed'}</span></div>
+                <div class="left"><span class="name">{job.mod_name}{#if isMerged(job)}<span class="mini merged" title="Its Spine textures are merged: if this mod causes a problem in game, that may be the reason">Merged</span>{/if}</span><span class="desc bad-text"><span class="bad-icon"><Icon name="triangle-alert" size={14} color="var(--warn-text)" /></span><span class="bad-msg">{job.error || 'Failed'}</span></span></div>
                 <div class="item-actions">
                   <button class="outline-danger" title="Retry this mod" onclick={() => runner.retry(job.id)}><Icon name="refresh-cw" size={14} /> Retry</button>
                   <button class="remove" title="Dismiss / Remove from queue" onclick={() => runner.remove(job.id)} aria-label="Dismiss"><Icon name="x" size={12} /></button>
@@ -224,7 +224,9 @@
   .left { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; min-width: 0; }
   .name { font-weight: 600; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desc { display: flex; align-items: center; gap: 0.4rem; font-size: var(--fs-sm); color: var(--text-dim); }
-.desc.done-text { color: var(--ok); } .desc.bad-text { color: var(--danger); }
+.desc.done-text { color: var(--ok); } .desc.bad-text { color: var(--danger); align-items: flex-start; }
+  .bad-icon { flex-shrink: 0; display: inline-flex; margin-top: 1px; }
+  .bad-msg { min-width: 0; overflow-wrap: anywhere; }
   .mini { padding: 1px 6px; font-size: var(--fs-xs); font-weight: 600; border-radius: 4px; border: 1px solid; }
   .mini.accent { color: var(--ok-text); background: color-mix(in srgb, var(--ok) 15%, transparent); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
   .mini.primary { color: var(--text-main); background: var(--tint-2); border-color: transparent; }

@@ -7,7 +7,7 @@
 import { screenToWorld } from '../../lib/hit'
 import { isIdleAnimationName } from '../../lib/follow'
 import { clampOffset, reachedDestination, springBack } from '../../lib/dragFollow'
-import { attachRules, chooseReaction, dragGoal, dragTravel, longPressStage, phaseAfter, FIXED_RADIUS, hotspotAt, idleFor, parseHotspots, phasesOf, type Hotspot, type SceneRules, type SpotRule, type TapState } from '../../lib/dating'
+import { attachRules, chooseReaction, destinationAt, dragGoal, dragTravel, isPositional, longPressStage, phaseAfter, FIXED_RADIUS, hotspotAt, idleFor, parseHotspots, phasesOf, type Hotspot, type SceneRules, type SpotRule, type TapState } from '../../lib/dating'
 import { afterClick, autoStep, crossed, startScore, usable, type GaugeRule } from '../../lib/gauge'
 import { DragDirections } from './dragDirections'
 import type { SpineBone, SpineCamera, SpinePlayer, SpineTrackEntry } from './spineTypes'
@@ -54,7 +54,7 @@ export interface SessionHost {
   motionPlaying(name: string): void
 }
 
-interface SpotHandle { track: number; entry: SpineTrackEntry; spot: Hotspot; timer?: ReturnType<typeof setTimeout>; held?: boolean; done?: boolean; down?: boolean }
+interface SpotHandle { track: number; entry: SpineTrackEntry; spot: Hotspot; timer?: ReturnType<typeof setTimeout>; held?: boolean; done?: boolean; down?: boolean; /** The destination the finger is over while a claw-style drag is held (-1: none). */ over?: number }
 
 /** A spot whose bone follows the finger (drags, and touch-follow spots) until it springs back after release. */
 interface DragState { handle: SpotHandle; bone: SpineBone; pointer: { x: number; y: number }; origin: { x: number; y: number }; dx: number; dy: number; max: number; returning: boolean }
@@ -441,7 +441,7 @@ export class DatingSession {
     if (this.gaugeRule && chosen.anim) this.setScore(afterClick(this.score, this.gaugeRule, spot.rule?.gauge, chosen.state.taps - 1), spot)
     const rule = spot.rule
     const stageKey = `${spot.phase}_${spot.id}`
-    const stage = rule?.longPress ? longPressStage(rule.longPress, this.stages.get(stageKey) ?? 0) : undefined
+    const stage = rule?.longPress && !isPositional(rule) ? longPressStage(rule.longPress, this.stages.get(stageKey) ?? 0) : undefined
     const hold = spot.loop ?? stage?.loop
     if (!chosen.anim && !hold) return null
     const state = p.animationState, track = 1 + (spot.id % 8)
@@ -489,8 +489,8 @@ export class DatingSession {
     const handle: SpotHandle = { track, entry, spot, down: true }
     const press = rule?.longPress
     if (press?.success.length && press.threshold > 0) {
-      // Held long enough: the long-press clip takes over.
-      handle.timer = setTimeout(() => { handle.timer = undefined; handle.held = true; this.runStage(handle, stageKey, press, stage!.index) }, press.threshold * 1000)
+      // Held long enough: the long-press clip takes over (a claw-style drag only starts following the finger's position with its loop clips).
+      handle.timer = setTimeout(() => { handle.timer = undefined; handle.held = true; if (isPositional(rule)) handle.over = -1; else this.runStage(handle, stageKey, press, stage!.index) }, press.threshold * 1000)
     }
     return spot.kind === 'drag' || spot.kind === 'follow' || hold || (rule?.stop && !chain) || handle.timer ? handle : null
   }
@@ -512,9 +512,16 @@ export class DatingSession {
     if (h.timer) clearTimeout(h.timer)
     h.down = false
     this.hooks.released?.(h.spot) // sounds of the press end now; a release clip's own sounds start below
-    this.endDrag(false)
     const { track, spot } = h
     const rule = spot.rule
+    const letGoOn = h.held && isPositional(rule) && this.drag ? destinationAt(rule.dests, this.drag.bone.x, this.drag.bone.y) : -1 // before the bone springs back
+    this.endDrag(false)
+    if (h.held && isPositional(rule)) {
+      // The claw: let go over a destination plays its outcome in full (what it brings on screen can still be pressed), anywhere else the fail clip
+      const clip = letGoOn >= 0 ? rule.longPress.success[letGoOn] : rule.longPress.fail[0]
+      if (clip) { this.play1(track, clip, spot, 'tap'); state.addEmptyAnimation(track, 0.15, 0) }
+      return
+    }
     if (h.held) return
     if (spot.loop || rule?.longPress?.loop.length) {
       const end = spot.end ?? rule?.stop ?? rule?.longPress?.fail[0]
@@ -565,10 +572,9 @@ export class DatingSession {
     const origin = { x: bone.worldX as number, y: bone.worldY as number }
     let max = 600
     const dest = dragGoal(handle.spot.rule)
-    if (dest && bone.parent) {
-      const world = { x: dest[0], y: dest[1] }
-      bone.parent.localToWorld(world)
-      max = Math.hypot(world.x - origin.x, world.y - origin.y) * 1.1
+    const goals = isPositional(handle.spot.rule) ? handle.spot.rule.dests : dest ? [dest] : []
+    if (goals.length && bone.parent) { // far enough to reach the farthest destination (the claw's positions fill its box)
+      max = Math.max(...goals.map((g) => { const world = { x: g[0], y: g[1] }; bone.parent!.localToWorld(world); return Math.hypot(world.x - origin.x, world.y - origin.y) })) * 1.1
     }
     this.drag = { handle, bone, pointer, origin, dx: 0, dy: 0, max, returning: false }
   }
@@ -614,10 +620,22 @@ export class DatingSession {
     drag.bone.y = point.y
     p.skeleton.updateWorldTransform()
     const rule = drag.handle.spot.rule
+    this.followDestinations(drag, point)
     const goal = dragGoal(rule), moving = !drag.returning && goal && (rule?.motion || rule?.next)
     if (moving && reachedDestination([drag.bone.data.x, drag.bone.data.y], goal, [point.x, point.y])) this.completeDrag(drag)
     // a phase-ending drag the game gives no destination for is done as soon as it is pulled far enough: straight to the transition, no release clip
     else if (!drag.returning && !goal && rule?.next && Math.hypot(drag.dx, drag.dy) >= dragTravel(rule)) this.completeDrag(drag)
+  }
+
+  /** A held claw-style drag: the loop clip of the destination the finger is over plays while it is there. */
+  private followDestinations(drag: DragState, point: { x: number; y: number }): void {
+    const { handle } = drag, rule = handle.spot.rule
+    if (drag.returning || !handle.held || handle.over === undefined || !isPositional(rule)) return
+    const over = destinationAt(rule.dests, point.x, point.y)
+    if (over === handle.over) return
+    handle.over = over
+    const loop = over >= 0 ? rule.longPress.loop[over] : undefined
+    if (loop) this.play1(handle.track, loop, handle.spot, 'press', true)
   }
 
   /** The point reached its destination: end the press layer cleanly (no frozen leftovers), then the action's motion and next phase. */

@@ -185,9 +185,12 @@ def _windows_folder_dialog(start: str) -> Optional[str]:
 
 
 def _linux_folder_dialog(start: str) -> Optional[str]:
+    return _linux_dialog({"kdialog": ["kdialog", "--getexistingdirectory", start], "zenity": ["zenity", "--file-selection", "--directory", f"--filename={start.rstrip('/')}/"]})
+
+
+def _linux_dialog(tools: dict) -> Optional[str]:
     """kdialog (KDE) or zenity (GNOME and others), whichever is installed. None when cancelled; RuntimeError when neither exists."""
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
-    tools = {"kdialog": ["kdialog", "--getexistingdirectory", start], "zenity": ["zenity", "--file-selection", "--directory", f"--filename={start.rstrip('/')}/"]}
     for name in (["kdialog", "zenity"] if "KDE" in desktop else ["zenity", "kdialog"]):
         if shutil.which(name):
             done = subprocess.run(tools[name], capture_output=True, text=True, env=clean_env())
@@ -197,6 +200,51 @@ def _linux_folder_dialog(start: str) -> Optional[str]:
                 return None
             raise RuntimeError(done.stderr.strip() or f"{name} failed")
     raise RuntimeError("Neither kdialog nor zenity is installed")
+
+
+# What the file window offers for each kind of file: the page names the kind and never sends a pattern
+FILE_KINDS = {"apk": ("Game files", ["apk", "xapk", "apks", "zip"])}
+
+
+def _linux_file_dialog(start: str, label: str, extensions: List[str]) -> Optional[str]:
+    patterns = " ".join(f"*.{e}" for e in extensions)
+    return _linux_dialog({"kdialog": ["kdialog", "--getopenfilename", start, f"{patterns}|{label}\n*|All files"],
+                          "zenity": ["zenity", "--file-selection", f"--filename={start.rstrip('/')}/", f"--file-filter={label} | {patterns}", "--file-filter=All files | *"]})
+
+
+def _windows_file_dialog(start: str, label: str, extensions: List[str]) -> Optional[str]:
+    """The Explorer file window (Windows Forms' OpenFileDialog through PowerShell), on top of every window. None when cancelled."""
+    patterns = ";".join(f"*.{e}" for e in extensions)
+    script = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; "
+              "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false; WindowState = 'Minimized'}; "
+              "$dialog = New-Object System.Windows.Forms.OpenFileDialog; $dialog.InitialDirectory = $env:BD2_PICK_START; $dialog.Filter = $env:BD2_PICK_FILTER; "
+              "if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.FileName) }")
+    env = {**os.environ, "BD2_PICK_START": start, "BD2_PICK_FILTER": f"{label} ({patterns})|{patterns}|All files (*.*)|*.*"}
+    done = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], capture_output=True, env=env)  # (a child process: no console window, see paths.py)
+    if done.returncode:
+        raise RuntimeError(done.stderr.decode("utf-8", "replace").strip() or "PowerShell failed")
+    return done.stdout.decode("utf-8", "replace").strip() or None
+
+
+class PickFileRequest(BaseModel):
+    kind: str
+    start: str = ""  # a folder, or a file whose folder to start in
+
+
+@router.post("/api/files/pick")
+def pick_file(req: PickFileRequest):
+    """Show the computer's own file window for one kind of file and return the chosen path ({"path": null} when cancelled); like the folder window, because
+    a web page cannot read the path of the browser's own file chooser."""
+    if req.kind not in FILE_KINDS:
+        raise HTTPException(status_code=400, detail="Unknown kind of file")
+    label, extensions = FILE_KINDS[req.kind]
+    start = os.path.expanduser(req.start.strip() or "~")
+    start = start if os.path.isdir(start) else os.path.dirname(start) if os.path.isdir(os.path.dirname(start)) else os.path.expanduser("~")
+    try:
+        path = (_windows_file_dialog if os.name == "nt" else _linux_file_dialog)(start, label, extensions)
+    except Exception as e:
+        raise HTTPException(status_code=501, detail=f"The file window could not be opened: {e}")
+    return {"path": os.path.abspath(path) if path else None}
 
 
 class PickFolderRequest(BaseModel):

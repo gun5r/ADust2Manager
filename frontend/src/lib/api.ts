@@ -31,6 +31,8 @@ export interface Settings {
   expand_console_default?: boolean
   auto_expand_on_install?: boolean
   auto_mark_installed?: boolean
+  /** Experimental: copy the original bundle to `__data.bak` on the phone before overwriting (off by default). */
+  backup_before_install?: boolean
   isolated_character_list?: boolean
   /** The colour legend under Prepare for Install in the main list (on unless switched off). */
   show_legend?: boolean
@@ -269,6 +271,26 @@ export interface SharedBundleGroup {
 }
 
 /** A backup of an original game bundle on the phone (made before a mod overwrote it). */
+export interface AdbPermissionCheck {
+  id: string
+  label: string
+  status: 'pass' | 'fail' | 'skip' | 'info'
+  detail: string
+}
+
+export interface AdbPermissionReport {
+  device: {
+    id: string
+    label: string
+    android: string
+    build: string
+    shell: string
+    game_installed: boolean
+  }
+  checks: AdbPermissionCheck[]
+  report: string
+}
+
 export interface PhoneBackup { bundle_name: string; bundle_hash: string; size: number; modified: number }
 
 export interface Device {
@@ -393,6 +415,8 @@ export const api = {
   saveTabs: (folder_tabs: FolderTab[], active_tab_id: string) =>
     json<{ config: Config }>('/api/tabs/save', post({ folder_tabs, active_tab_id })),
   openFolder: (path: string) => json<{ status: string }>('/api/folders/open', post({ path })),
+  /** The computer's own file window for one kind of file (`apk`); `start` is a folder or a file to start beside. */
+  pickFile: (kind: 'apk', start: string) => json<{ path: string | null }>('/api/files/pick', post({ kind, start })),
   pickFolder: (start: string) => json<{ path: string | null }>('/api/folders/pick', post({ start })),
   checkFolder: (path: string) =>
     json<{ path: string; exists: boolean; is_dir: boolean; readable: boolean }>(`/api/folders/check?${new URLSearchParams({ path })}`),
@@ -424,6 +448,7 @@ export const api = {
   spine42Update: () => json<Spine42Result>('/api/tools/spine42/update', post({})),
   adbInfo: () => json<{ found: boolean; path: string }>('/api/tools/adb'),
   installAdb: () => json<{ found: boolean; path: string }>('/api/tools/adb/install', { method: 'POST' }),
+  checkAdbPermissions: (deviceId = '') => json<AdbPermissionReport>(`/api/tools/adb/check-permissions${deviceId ? `?${new URLSearchParams({ device_id: deviceId })}` : ''}`, { method: 'POST' }),
   portraitsInfo: () => json<{ count: number; bytes: number; updated_at: number | null }>('/api/tools/portraits'),
   deletePortraits: () => json<{ count: number; bytes: number; updated_at: number | null }>('/api/tools/portraits', { method: 'DELETE' }),
   charactersInfo: () => json<{ count: number; costumes: number; updated_at: number | null; portraits: number }>('/api/tools/characters'),

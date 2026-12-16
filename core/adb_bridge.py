@@ -1,15 +1,17 @@
 import socket
 import subprocess
 import shutil
+import tempfile
 import time
 import re
 import os
 import shlex
 import uuid
-from typing import List, Dict, Optional, Tuple
+from typing import Any, List, Dict, Optional, Tuple
 
 from adb_install import local_adb
 from game_info import PACKAGE_NAME
+from paths import APP_VERSION
 REMOTE_CACHE_DIR = f"/sdcard/Android/data/{PACKAGE_NAME}/files/UnityCache/Shared"
 
 class ADBBridge:
@@ -225,7 +227,7 @@ class ADBBridge:
         local_data_path: str, 
         bundle_name: str, 
         bundle_hash: str, 
-        backup_original: bool = True,
+        backup_original: bool = False,
         progress_callback = None
     ) -> Tuple[bool, str]:
         """
@@ -307,3 +309,146 @@ class ADBBridge:
         backup = shlex.quote(f"{remote_bundle_dir}/__data.bak")
         code, out, err = self.run_cmd(["shell", f"[ -f {backup} ] && rm {backup} && echo DELETED"], device_id)
         return (True, "Backup deleted.") if code == 0 and "DELETED" in out else (False, "No backup found or it could not be deleted.")
+
+    def diagnose_permissions(self, device_id: str) -> Dict[str, Any]:
+        """Non-destructively probe what ADB operations work in the game's UnityCache directory and return structured results + a copyable report."""
+        tag = uuid.uuid4().hex[:8]
+        prop = lambda key: self.run_cmd(["shell", "getprop", key], device_id, timeout=5)[1].strip()
+        manufacturer, model = prop("ro.product.manufacturer"), prop("ro.product.model")
+        android_ver, sdk_ver, build_id = prop("ro.build.version.release"), prop("ro.build.version.sdk"), prop("ro.build.display.id")
+        _, shell_id, shell_err = self.run_cmd(["shell", "id"], device_id, timeout=5)
+        game_installed = self.check_game_installed(device_id)
+        _, dir_out, dir_err = self.run_cmd(["shell", f"ls -ld {shlex.quote(REMOTE_CACHE_DIR)}"], device_id, timeout=5)
+        dir_perms = dir_out or dir_err
+
+        checks: List[Dict[str, Any]] = []
+        add = lambda cid, label, status, detail: checks.append({"id": cid, "label": label, "status": status, "detail": detail})
+
+        # 1. List UnityCache/Shared and locate a real game-created bundle subfolder (up to 5 probed, no full scan)
+        code, ls_out, ls_err = self.run_cmd(["shell", f"ls -1 {shlex.quote(REMOTE_CACHE_DIR)}"], device_id, timeout=10)
+        bundles = [line.strip() for line in ls_out.splitlines() if line.strip()] if code == 0 else []
+        add("list_cache", "List game cache (ls)", "pass" if code == 0 else "fail",
+            f"{len(bundles)} bundle folder(s)" if code == 0 else (ls_err or ls_out or "Failed"))
+
+        sample_data, sample_dir, sample_perms = None, None, ""
+        if bundles:
+            probe_dirs = " ".join(shlex.quote(f"{REMOTE_CACHE_DIR}/{b}") for b in bundles[:5])
+            _, p_out, _ = self.run_cmd(
+                ["shell", f"for d in {probe_dirs}; do for h in \"$d\"/*; do if [ -f \"$h/__data\" ]; then echo \"$h/__data\"; ls -la \"$h/__data\"; exit 0; fi; done; done"],
+                device_id, timeout=10
+            )
+            lines = [line.strip() for line in p_out.splitlines() if line.strip()]
+            if lines and lines[0].endswith("/__data"):
+                sample_data = lines[0]
+                sample_dir = sample_data.rsplit("/", 1)[0]
+                sample_perms = lines[1] if len(lines) > 1 else ""
+
+        work_dir = sample_dir or REMOTE_CACHE_DIR
+        test_subdir = f"{REMOTE_CACHE_DIR}/.bd2_perm_dir_{tag}"
+        f_write = f"{work_dir}/.bd2_perm_w_{tag}.tmp"
+        f_cp_src = f"{work_dir}/.bd2_perm_s_{tag}.tmp"
+        f_cp_dst = f"{work_dir}/.bd2_perm_d_{tag}.tmp"
+        f_bak = f"{work_dir}/.bd2_perm_bak_{tag}.tmp"
+        f_push = f"{work_dir}/.bd2_perm_push_{tag}.tmp"
+        f_mv = f"{work_dir}/.bd2_perm_mv_{tag}.tmp"
+        f_dl = f"/sdcard/Download/.bd2_perm_dl_{tag}.tmp"
+
+        local_tmp = None
+        try:
+            # 2. mkdir / rmdir in UnityCache/Shared
+            code, out, err = self.run_cmd(["shell", f"mkdir -p {shlex.quote(test_subdir)} && rmdir {shlex.quote(test_subdir)}"], device_id, timeout=10)
+            add("mkdir", "Create & remove folder (mkdir / rmdir)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+
+            # 3. Create & delete a file in the target folder
+            wq = shlex.quote(f_write)
+            code, out, err = self.run_cmd(["shell", f"printf 'bd2' > {wq} && rm -f {wq}"], device_id, timeout=10)
+            add("write", "Write & delete file (shell > / rm)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+
+            # 4. Copy a newly created file with cp
+            sq, dq = shlex.quote(f_cp_src), shlex.quote(f_cp_dst)
+            code, out, err = self.run_cmd(["shell", f"printf 'bd2' > {sq} && cp {sq} {dq} && rm -f {sq} {dq}"], device_id, timeout=10)
+            if code != 0:
+                self.run_cmd(["shell", f"rm -f {sq} {dq}"], device_id, timeout=5)
+            add("cp_new", "Copy a new file (cp)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+
+            # 5 & 6. Read and cp an existing game-owned __data file (reproduces backup behavior without touching __data or __data.bak)
+            if sample_data:
+                sdq, bq = shlex.quote(sample_data), shlex.quote(f_bak)
+                code, out, err = self.run_cmd(["shell", f"head -c 16 {sdq} >/dev/null"], device_id, timeout=10)
+                add("read_bundle", "Read existing game bundle (__data)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+
+                code, out, err = self.run_cmd(["shell", f"cp {sdq} {bq} && rm -f {bq}"], device_id, timeout=30)
+                if code != 0:
+                    self.run_cmd(["shell", f"rm -f {bq}"], device_id, timeout=5)
+                add("cp_bundle", "Backup-style copy (cp __data)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+            else:
+                add("read_bundle", "Read existing game bundle (__data)", "skip", "No existing game bundle found in cache")
+                add("cp_bundle", "Backup-style copy (cp __data)", "skip", "No existing game bundle found in cache")
+
+            # 7 & 8. adb push into target folder, then mv -f (exact install staging & publish steps)
+            with tempfile.NamedTemporaryFile(prefix="bd2_perm_", suffix=".tmp", delete=False) as tf:
+                tf.write(b"bd2-perm-check\n")
+                local_tmp = tf.name
+
+            code, out, err = self.run_cmd(["push", local_tmp, f_push], device_id, timeout=20)
+            push_ok = code == 0
+            add("push", "Upload file to game cache (adb push)", "pass" if push_ok else "fail", "OK" if push_ok else (err or out or "Failed"))
+
+            if push_ok:
+                pq, mq = shlex.quote(f_push), shlex.quote(f_mv)
+                code, out, err = self.run_cmd(["shell", f"mv -f {pq} {mq} && rm -f {mq}"], device_id, timeout=10)
+                if code != 0:
+                    self.run_cmd(["shell", f"rm -f {pq} {mq}"], device_id, timeout=5)
+                add("mv", "Rename uploaded file (mv -f)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+            else:
+                self.run_cmd(["shell", f"rm -f {shlex.quote(f_push)}"], device_id, timeout=5)
+                add("mv", "Rename uploaded file (mv -f)", "skip", "Skipped because adb push failed")
+
+            # 9. Fallback upload to /sdcard/Download
+            code, out, err = self.run_cmd(["push", local_tmp, f_dl], device_id, timeout=20)
+            if code == 0:
+                self.run_cmd(["shell", f"rm -f {shlex.quote(f_dl)}"], device_id, timeout=5)
+            add("push_download", "Fallback folder (adb push /sdcard/Download)", "pass" if code == 0 else "fail", "OK" if code == 0 else (err or out or "Failed"))
+
+            # 10. Optional root check
+            code, out, _ = self.run_cmd(["shell", "which su >/dev/null 2>&1 && su -c id"], device_id, timeout=4)
+            has_root = code == 0 and "uid=0" in out
+            add("root", "Root access (su, optional)", "pass" if has_root else "info", out if has_root else "Not available")
+        finally:
+            if local_tmp and os.path.exists(local_tmp):
+                try:
+                    os.remove(local_tmp)
+                except OSError:
+                    pass
+
+        device_label = " ".join(p for p in (manufacturer, model) if p) or device_id
+        android_label = f"Android {android_ver} (SDK {sdk_ver})" if android_ver else "Unknown"
+        target_note = "existing bundle subfolder" if sample_dir else "UnityCache/Shared root"
+        report_lines = [
+            f"ADust2Manager {APP_VERSION} — ADB Permission Check",
+            f"Device: {device_label} ({android_label})",
+            f"Build: {build_id or 'Unknown'}",
+            f"Shell: {shell_id or shell_err or 'Unknown'}",
+            f"Game installed: {'yes' if game_installed else 'no'}",
+            f"Cache dir: {REMOTE_CACHE_DIR}",
+            f"Dir perms: {dir_perms or 'Unknown'}",
+            f"Tested in: {target_note}",
+        ]
+        if sample_perms:
+            report_lines.append(f"Sample __data: {sample_perms}")
+        report_lines.append("")
+        for c in checks:
+            report_lines.append(f"[{c['status'].upper()}] {c['label']} — {c['detail']}")
+
+        return {
+            "device": {
+                "id": device_id,
+                "label": device_label,
+                "android": android_label,
+                "build": build_id or "Unknown",
+                "shell": shell_id or shell_err or "Unknown",
+                "game_installed": game_installed,
+            },
+            "checks": checks,
+            "report": "\n".join(report_lines),
+        }

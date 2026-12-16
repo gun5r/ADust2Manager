@@ -21,6 +21,7 @@ async def install_mod(req: InstallRequest):
     if not os.path.exists(mod_folder):
         raise HTTPException(status_code=400, detail="Mod directory does not exist")
 
+    backup_original = bool((load_config().get("settings") or {}).get("backup_before_install", False))
     loop = asyncio.get_event_loop()
     with track(f"Installing {os.path.basename(mod_folder)} on the phone", "install") as t:
         t.log(f"Starting installation of {os.path.basename(mod_folder)} to {req.device_id}...", "start")
@@ -30,7 +31,8 @@ async def install_mod(req: InstallRequest):
             mod_folder,
             req.device_id,
             req.quality,
-            t.log
+            t.log,
+            backup_original
         )
         if not success:
             t.fail(msg)
@@ -60,6 +62,7 @@ class BatchInstallRequest(BaseModel):
 async def install_batch(req: BatchInstallRequest):
     results = []
     total = len(req.mod_folders)
+    backup_original = bool((load_config().get("settings") or {}).get("backup_before_install", False))
     loop = asyncio.get_event_loop()
     with track(f"Installing {total} mods on the phone", "install") as t:
         t.log(f"Starting batch install of {total} mods...", "start")
@@ -71,7 +74,8 @@ async def install_batch(req: BatchInstallRequest):
                 folder,
                 req.device_id,
                 req.quality,
-                t.log
+                t.log,
+                backup_original
             )
             results.append({
                 "folder": folder,
@@ -228,6 +232,7 @@ async def api_transfer_mod(req: TransferModRequest):
     if not os.path.exists(repacked_file) or os.path.getsize(repacked_file) == 0:
         return {"success": False, "error": f"Repacked bundle file not found or empty: {req.repacked_path}. Please re-prepare the mod."}
 
+    backup_original = bool((load_config().get("settings") or {}).get("backup_before_install", False))
     loop = asyncio.get_event_loop()
     with track(f"Sending {req.mod_name or req.bundle_name} to the phone", "install") as t:
         push_ok, push_msg = await loop.run_in_executor(
@@ -237,7 +242,7 @@ async def api_transfer_mod(req: TransferModRequest):
             repacked_file,
             req.bundle_name,
             req.bundle_hash,
-            True,
+            backup_original,
             t.log
         )
         if not push_ok:

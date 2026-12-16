@@ -6,6 +6,7 @@
   import type { IndexMod } from './lib/classify'
   import Header from './features/shell/Header.svelte'
   import StatusBar from './features/shell/StatusBar.svelte'
+  import ConfirmDialog from './ui/ConfirmDialog.svelte'
   import ActivityModal from './features/dialogs/ActivityModal.svelte'
   import TabBar from './features/library/TabBar.svelte'
   import Roster from './features/library/Roster.svelte'
@@ -19,6 +20,7 @@
   import SkeletonFixModal from './features/dialogs/SkeletonFixModal.svelte'
   import CostumeMode from './features/library/CostumeMode.svelte'
   import ToolsModal from './features/dialogs/ToolsModal.svelte'
+  import HelpModal from './features/dialogs/HelpModal.svelte'
   import DuplicateInspector from './features/dialogs/DuplicateInspector.svelte'
   import QueueModal from './features/queue/QueueModal.svelte'
   import ConflictResolver from './features/queue/ConflictResolver.svelte'
@@ -87,7 +89,7 @@
 
 <div class="shell">
   <Header adb={app.adb} cache={app.cache} queueCount={app.queue.waiting + app.queue.ready + app.queue.failed} queueText={app.queue.failed ? `${app.queue.ready} ready / ${app.queue.failed} fail` : undefined} queueFailed={app.queue.failed > 0}
-          onQueue={() => app.flow.show()} onSettings={() => (app.settingsOpen = true)} mascotCount={app.mascots.list.length} onMascots={() => app.mascots.show()} onTools={() => (app.toolsOpen = true)} onRefreshAdb={() => app.refreshDevices()} />
+          onQueue={() => app.flow.show()} onSettings={() => (app.settingsOpen = true)} mascotCount={app.mascots.list.length} onMascots={() => app.mascots.show()} onTools={() => (app.toolsOpen = true)} onHelp={() => (app.helpOpen = true)} onRefreshAdb={() => app.refreshDevices()} />
   <main>
     <TabBar tabs={lib.tabs} activeId={lib.activeTab?.id ?? ''} syncView={lib.syncView} scanning={app.scanning}
             onSelect={(id) => app.switchTab(id)} onSync={() => lib.setSyncView(!lib.syncView)} onScan={() => app.scan()}
@@ -98,6 +100,16 @@
         <span class="alert-actions">
           <button onclick={() => { app.error = ''; void app.library.load().catch((e) => (app.error = String(e))) }}>Retry</button>
           <button onclick={() => (app.error = '')} aria-label="Dismiss"><Icon name="x" size={14} /></button>
+        </span>
+      </div>
+    {/if}
+    {#if app.firstRunNotice}
+      <div class="first-run" data-ui="first-run-notice" role="region" aria-label="First-run setup">
+        <span class="first-run-msg"><Icon name="rocket" size={14} color="var(--primary)" /> First time using ADust2Manager? Run Initial Setup in Settings, or open the Help (?) guide in the top-right bar.</span>
+        <span class="first-run-actions">
+          <button onclick={() => (app.helpOpen = true)}>Open Guide</button>
+          <button class="primary" onclick={() => { app.toolsTab = 'setup'; app.toolsOpen = true }}>Initial Setup</button>
+          <button class="dismiss" onclick={() => app.dismissFirstRun()} title="Dismiss" aria-label="Dismiss"><Icon name="x" size={14} /></button>
         </span>
       </div>
     {/if}
@@ -140,6 +152,7 @@
               <Icon name="package" size={30} />
               <h3>No mods loaded yet</h3>
               <p>Add a folder tab and press the scan button, or adjust the filters.</p>
+              <button class="reset" onclick={() => (app.helpOpen = true)}>Open Guide</button>
             {:else}
               <Icon name="search" size={30} />
               <h3>No mods match the current filters</h3>
@@ -179,6 +192,7 @@
     <SkeletonFixModal mod={fixing} onFix={(donor) => app.fixSkeleton(fixing, donor)} onClose={() => (app.skeletonFix = null)} />
   {/if}
   {#if app.toolsOpen}<ToolsModal {app} onClose={() => (app.toolsOpen = false)} />{/if}
+  {#if app.helpOpen}<HelpModal {app} onClose={() => (app.helpOpen = false)} />{/if}
   {#if app.settingsOpen}<SettingsModal {app} onClose={() => (app.settingsOpen = false)} />{/if}
   {#if app.flow.conflictPrompt}
     <ConflictResolver portraitOf={(f) => app.portraits.urlOfFolder(f)} groups={fromSelection(app.flow.conflictPrompt.conflicts)} onConfirm={(c) => app.flow.resolveSelectionConflicts(c)} onCancel={() => (app.flow.conflictPrompt = null)} />
@@ -194,6 +208,7 @@
     <SaveTemplateModal names={savingTemplate === 'installed' ? installedNames : selectedNames} initial={savingTemplate === 'installed' ? 'Installed mods' : ''}
                        onCancel={() => (savingTemplate = null)} onSave={(n) => { const names = savingTemplate === 'installed' ? installedNames : undefined; savingTemplate = null; void app.saveTemplate(n, names) }} />
   {/if}
+  <ConfirmDialog />
 </div>
 
 <style>
@@ -248,6 +263,15 @@
   .alert-actions { display: flex; gap: 0.4rem; flex-shrink: 0; }
   .alert button { padding: 0.2rem 0.6rem; font-size: var(--fs-sm); font-weight: 600; color: var(--text-main); background: var(--tint-2); border: 1px solid var(--tint-4); border-radius: 6px; }
   .alert button:hover { background: var(--tint-4); }
+  .first-run { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-shrink: 0; margin-bottom: 0.5rem; padding: 0.5rem 0.9rem; font-size: var(--fs-md); color: var(--text-main); background: var(--selected-bg); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
+  .first-run-msg { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+  .first-run-actions { display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0; }
+  .first-run button { padding: 0.25rem 0.65rem; font-size: var(--fs-sm); font-weight: 600; color: var(--text-main); background: var(--tint-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); white-space: nowrap; }
+  .first-run button:hover { background: var(--tint-3); border-color: var(--border-focus); }
+  .first-run button.primary { color: var(--on-primary); background: var(--primary-solid); border-color: transparent; }
+  .first-run button.primary:hover { background: var(--primary-solid-hover); }
+  .first-run button.dismiss { display: inline-flex; align-items: center; justify-content: center; padding: 0.25rem; color: var(--text-muted); background: transparent; border-color: transparent; }
+  .first-run button.dismiss:hover { color: var(--text-main); background: var(--tint-2); }
   .empty .reset { margin-top: 0.9rem; padding: 0.45rem 0.9rem; font-size: var(--fs-md); font-weight: 600; color: var(--text-muted); background: color-mix(in srgb, var(--surface-3) 70%, transparent); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
   .empty .reset:hover { color: var(--text-main); border-color: var(--primary); }
   .empty h3 { color: var(--text-main); font-size: var(--fs-lg); font-weight: 600; }

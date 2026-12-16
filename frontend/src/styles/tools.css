@@ -16,6 +16,7 @@
 
 /* ---------- settings-style pages: a big section title, then a rounded card of rows (title and help on the left, the control on the right) ---------- */
 .s-page { display: flex; flex-direction: column; gap: 1.6rem; flex: 1; min-height: 0; overflow-y: auto; padding: 0.2rem 0.4rem 1rem 0.2rem; font-size: var(--fs-md); color: var(--text-muted); }
+@media (max-height: 760px) { .s-page { gap: 1.1rem; padding-bottom: 0.5rem; } }
 .s-lead { max-width: 46rem; line-height: 1.5; }
 .s-section { display: flex; flex-direction: column; gap: 0.7rem; }
 .s-title { padding-left: 0.25rem; font-size: var(--fs-xl); font-weight: 700; color: var(--text-main); }

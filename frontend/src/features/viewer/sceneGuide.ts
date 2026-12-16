@@ -74,7 +74,7 @@ export class SceneGuide {
     const reveals: Reveals = new Map()
     for (const spot of spots) {
       const brought = new Set<string>()
-      for (const name of [...spot.reactions, spot.rule?.stop]) {
+      for (const name of [...spot.reactions, spot.rule?.stop, ...(spot.rule?.longPress?.success ?? [])]) { // the clips of a long press (Yuri's claw outcomes) bring spots on screen too
         const clip = name ? data.findAnimation(name) : null
         if (!clip) continue
         const step = Math.max(0.15, clip.duration / 25)

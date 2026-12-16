@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../../lib/confirm.svelte'
   import ToolBar from './ToolBar.svelte'
   import { onMount } from 'svelte'
   import { api, type Spine42Scan } from '../../lib/api'
@@ -14,8 +15,8 @@
   const load = () => tool.run('Checking the mod skeletons…', fetchScan)
   onMount(load)
 
-  const update = () => {
-    if (!confirm(`Update ${scan?.v41 ?? 0} skeletons to Spine 4.2?\n\nEvery changed file is copied to a ".spine41" folder next to it first, so the original stays. Mods already on the phone are not touched: prepare and install them again.`)) return
+  const update = async () => {
+    if (!await ask(`Update ${scan?.v41 ?? 0} skeletons to Spine 4.2?\n\nEvery changed file is copied to a ".spine41" folder next to it first, so the original stays. Mods already on the phone are not touched: prepare and install them again.`, { confirm: 'Update', title: 'Update to Spine 4.2' })) return
     void tool.run('Updating the mod skeletons to Spine 4.2…', async () => {
       const r = await api.spine42Update()
       scan = r.counts
